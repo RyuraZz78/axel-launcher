@@ -1,5 +1,9 @@
 package com.axel.launcher.feature.instance
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -16,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.axel.launcher.core.memory.MemoryGuard
 import com.axel.launcher.feature.launch.ModLoaderClient
 import com.axel.launcher.feature.modrinth.ModSearchHit
@@ -23,11 +28,7 @@ import com.axel.launcher.feature.modrinth.ModrinthClient
 import com.axel.launcher.feature.launch.ModLoaderException
 import com.axel.launcher.feature.minecraft.MojangClient
 import com.axel.launcher.feature.minecraft.MojangVersionEntry
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -57,11 +58,16 @@ fun CreateInstanceWizard(
     var loaderError by remember { mutableStateOf<String?>(null) }
     var loaderVersionSelected by remember { mutableStateOf<String?>(null) }
     var name by remember { mutableStateOf("") }
-    var phase by remember { mutableStateOf("") }
-    var progress by remember { mutableStateOf(-1f) }
-    var job by remember { mutableStateOf<Job?>(null) }
+    var localPhase by remember { mutableStateOf("") }
     var installError by remember { mutableStateOf<String?>(null) }
     var created by remember { mutableStateOf<Instance?>(null) }
+    var installRequest by remember { mutableStateOf<InstallRequest?>(null) }
+    val downloadState by InstanceDownloader.state.collectAsState()
+    val live = downloadState?.takeIf { installRequest != null && it.request == installRequest }
+    // Izin notifikasi Android 13+ (opsional: unduhan tetap jalan walau ditolak).
+    val notifPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { _ -> }
     // Bagian Modpack (Modrinth) — pencarian + pilihan; opsional, kosong = tanpa modpack.
     var modpackQuery by remember { mutableStateOf("") }
     var modpackResults by remember { mutableStateOf<List<ModSearchHit>>(emptyList()) }
@@ -85,7 +91,20 @@ fun CreateInstanceWizard(
                 .onFailure { e -> loadingVersions = false; versionError = "Gagal memuat manifest Mojang: " + e.message }
         }
     }
-    LaunchedEffect(Unit) { loadVersions() }
+    LaunchedEffect(Unit) {
+        // Bila masih ada unduhan latar belakang yang aktif (atau berhenti bisa
+        // dilanjutkan), langsung tampilkan langkah unduh instance tersebut.
+        val st = InstanceDownloader.state.value
+        if (st != null && (st.running || (!st.done && (st.cancelled || st.error != null)))) {
+            val inst = repo.get(st.request.instanceId)
+            if (inst != null && (st.running || inst.status == InstanceStatus.MENGUNDUH)) {
+                created = inst
+                installRequest = st.request
+                step = 3
+            }
+        }
+        loadVersions()
+    }
 
     fun loadLoaderVersions() {
         val mc = selected ?: return
@@ -108,71 +127,57 @@ fun CreateInstanceWizard(
     }
 
     fun startInstall() {
-        val mc = selected ?: return
+        val mc = selected
+        if (mc == null) {
+            // Wizard dibuka kembali saat unduhan latar belakang ada: lanjutkan dengan request yang sama.
+            val req = installRequest
+            if (req != null && created != null) {
+                step = 3; localPhase = ""; installError = null
+                runCatching { MinecraftDownloadService.start(context, req) }
+                    .onFailure { e -> installError = "Gagal memulai unduhan: " + (e.message ?: "kesalahan tidak diketahui") }
+            }
+            return
+        }
         val loaderVer = if (loaderChoice == LoaderType.VANILLA) null else loaderVersionSelected
         if (loaderChoice != LoaderType.VANILLA && loaderVer.isNullOrBlank()) { installError = "Pilih versi loader dulu."; return }
-        step = 3; phase = "Menyiapkan instance…"; progress = -1f; installError = null
-        job = scope.launch {
-            var inst: Instance? = created
+        step = 3; localPhase = "Menyiapkan instance…"; installError = null
+        // Minta izin notifikasi di Android 13+ agar progres unduhan terlihat (opsional).
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            runCatching { notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
+        }
+        scope.launch {
             try {
+                var inst = created
                 if (inst == null) {
                     // RAM dipilih otomatis dari kapasitas perangkat (tidak diatur di popup ini).
                     val ram = MemoryGuard.recommendedHeapMb(MemoryGuard.inspect(context))
                     inst = repo.create(Instance(id = "", name = name.ifBlank { mc.id + " " + loaderChoice.name },
                         minecraftVersion = mc.id, loader = loaderChoice, loaderVersion = loaderVer,
                         allocatedRamMb = ram, status = InstanceStatus.MENGUNDUH))
-                    withContext(Dispatchers.IO) { repo.ensureIsolationDirs(inst!!.id) }
+                    repo.ensureIsolationDirs(inst.id)
                     created = inst
                 }
-                val id = inst!!.id
-                phase = "Minecraft " + mc.id + " — client.jar…"
-                mojang.downloadClient(mc, minecraftRoot) { p -> progress = p }
-                val detail = mojang.fetchVersionDetail(mc)
-                val assetsDir = File(minecraftRoot, "assets")
-                val libsDir = File(minecraftRoot, "libraries")
-                phase = "Mengunduh assets Mojang…"
-                mojang.downloadAssets(detail, assetsDir) { d, t -> phase = "Assets " + d + "/" + t; progress = if (t > 0) d.toFloat() / t else -1f }
-                phase = "Mengunduh libraries Mojang…"
-                mojang.downloadLibraries(detail, libsDir) { d, t -> phase = "Libraries " + d + "/" + t; progress = if (t > 0) d.toFloat() / t else -1f }
-                withContext(Dispatchers.IO) {
-                    val nativesDir = File(File(minecraftRoot, mc.id), "natives-linux").apply { mkdirs() }
-                    libsDir.walkTopDown().forEach { f -> if (f.isFile && f.name.contains("natives-linux")) f.copyTo(File(nativesDir, f.name), overwrite = true) }
-                }
-                if (loaderChoice != LoaderType.VANILLA) {
-                    phase = "Memasang " + loaderChoice.name + " " + loaderVer + "…"
-                    val instanceRoot = File(repo.instanceDir(id), "loaderlibs").apply { mkdirs() }
-                    val profile = when (loaderChoice) {
-                        LoaderType.FABRIC -> loaderClient.installFabric(mc.id, loaderVer!!, libsDir) { f, p -> phase = "Fabric: " + f; progress = p }
-                        LoaderType.QUILT -> loaderClient.installQuilt(mc.id, loaderVer!!, libsDir) { f, p -> phase = "Quilt: " + f; progress = p }
-                        LoaderType.FORGE -> loaderClient.installForge(mc.id, loaderVer!!, libsDir, instanceRoot) { f, p -> phase = "Forge: " + f; progress = p }
-                        LoaderType.NEOFORGE -> loaderClient.installNeoForge(mc.id, loaderVer!!, libsDir, instanceRoot) { f, p -> phase = "NeoForge: " + f; progress = p }
-                        LoaderType.VANILLA -> error("vanilla tidak masuk cabang loader")
-                    }
-                    loaderClient.saveProfile(repo.instanceDir(id), profile)
-                }
-                modpackSelected?.let { pack ->
-                    phase = "Mengunduh modpack " + pack.title + " (.mrpack)…"
-                    val packDir = File(repo.gameDir(id), "modpacks").apply { mkdirs() }
-                   modrinth.downloadLatestModpackFile(pack.project_id, mc.id, loaderChoice.name.lowercase(), packDir) { p ->
-                        progress = p; phase = "Modpack " + pack.title + ": " + if (p >= 0f) (p * 100).toInt().toString() + "%" else "…"
-                    }
-                }
-                repo.setStatus(id, InstanceStatus.TERPASANG)
-                repo.refreshModCount(id)
-                val done = repo.get(id) ?: inst
-                phase = "Selesai — instance terpasang."; progress = 1f
-                withContext(Dispatchers.Main) { onDone(done) }
-            } catch (ce: CancellationException) {
-                val c = created
-                if (c != null) runCatching { repo.setStatus(c.id, InstanceStatus.MENGUNDUH, "Unduhan dibatalkan — file .part disimpan untuk dilanjutkan.") }
-                phase = "Dibatalkan. File sementara dipertahankan — tekan Mulai lagi untuk melanjutkan."
-                progress = -1f
-                throw ce
+                val req = InstallRequest(
+                    instanceId = inst.id,
+                    versionId = mc.id,
+                    versionUrl = mc.url,
+                    versionType = mc.type,
+                    versionSha1 = mc.sha1,
+                    releaseTime = mc.releaseTime,
+                    loader = loaderChoice,
+                    loaderVersion = loaderVer,
+                    modpackProjectId = modpackSelected?.project_id,
+                    modpackTitle = modpackSelected?.title,
+                )
+                installRequest = req
+                localPhase = ""
+                // Jalankan di foreground service agar tetap berjalan di latar belakang.
+                MinecraftDownloadService.start(context, req)
             } catch (e: Exception) {
-                val c = created
-                if (c != null) runCatching { repo.setStatus(c.id, InstanceStatus.RUSAK, e.message) }
-                installError = "Gagal memasang: " + e.message
-                phase = "Berhenti karena error."
+                installError = "Gagal memulai unduhan: " + (e.message ?: "kesalahan tidak diketahui")
+                localPhase = "Berhenti karena error."
             }
         }
     }
@@ -347,26 +352,43 @@ fun CreateInstanceWizard(
                     Text("CONFIRM", fontWeight = FontWeight.Bold)
                 }
             } else {
-                // Langkah unduh setelah CONFIRM (tetap di popup yang sama)
+                // Langkah unduh setelah CONFIRM — berjalan di foreground service
+                // (tetap jalan walau popup ditutup / aplikasi di latar belakang).
+                val phase = when {
+                    live?.done == true -> "Selesai — instance terpasang."
+                    live != null && live.phase.isNotBlank() -> live.phase
+                    localPhase.isNotBlank() -> localPhase
+                    else -> "Menyiapkan unduhan…"
+                }
+                val progress = live?.progress ?: -1f
+                val running = live?.running == true
+                val err = installError ?: live?.error
+                val activeInstanceId = created?.id
+                LaunchedEffect(live?.done, activeInstanceId) {
+                    if (live?.done == true && activeInstanceId != null) {
+                        val doneInst = repo.get(activeInstanceId)
+                        if (doneInst != null) onDone(doneInst)
+                    }
+                }
                 Text(phase, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(6.dp))
                 if (progress >= 0f) LinearProgressIndicator(progress = { progress }, Modifier.fillMaxWidth())
                 else LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (progress >= 0f) Text((progress * 100).toInt().toString() + "%", style = MaterialTheme.typography.labelSmall)
-                installError?.let {
+                err?.let {
                     Spacer(Modifier.height(6.dp))
                     Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     when {
-                        job?.isActive == true -> OutlinedButton(onClick = { job?.cancel() }) { Text("Batalkan unduhan") }
-                        created != null && progress < 1f -> Button(onClick = { startInstall() }) { Text("Lanjutkan / Coba Lagi") }
+                        running -> OutlinedButton(onClick = { InstanceDownloader.cancel() }) { Text("Batalkan unduhan") }
+                        created != null && live?.done != true -> Button(onClick = { startInstall() }) { Text("Lanjutkan / Coba Lagi") }
                         else -> {}
                     }
                     OutlinedButton(onClick = onDismiss) { Text("Tutup") }
                 }
-                Text("Membatalkan tidak menghapus file .part — unduhan bisa dilanjutkan (HTTP Range). Modpack .mrpack disimpan di game/modpacks/ untuk diekstrak manual.",
+                Text("Unduhan berjalan di latar belakang (notifikasi progres) — boleh tutup popup atau minimize aplikasi. Membatalkan tidak menghapus file .part sehingga bisa dilanjutkan (HTTP Range). Modpack .mrpack disimpan di game/modpacks/ untuk diekstrak manual.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             }

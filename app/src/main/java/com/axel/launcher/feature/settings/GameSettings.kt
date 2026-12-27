@@ -42,7 +42,7 @@ object GameSettings {
         ),
         RendererOption(
             "vulkan", "Vulkan / Zink (eksperimental)",
-            "Eksperimental — bisa gagal di banyak HP."
+            "Eksperimental — bisa gagal di banyak HP.",
             experimental = true,
         ),
     )

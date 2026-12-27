@@ -3,7 +3,12 @@ package com.axel.launcher.feature.minecraft
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
@@ -14,6 +19,8 @@ import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 // ---- DTO resmi Mojang (version_manifest_v2 + version detail) ----
 @Serializable data class MojangLatest(val release: String = "", val snapshot: String = "")
@@ -93,6 +100,9 @@ class MojangClient(
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     val userAgent = "AxelLauncher/0.4.0 (Minecraft Java downloader)"
+    // Jumlah unduhan bersamaan: aset (ribuan file kecil) lebih agresif dari library.
+    private val ASSET_WORKERS = 12
+    private val LIB_WORKERS = 8
 
     private fun get(url: String): String {
         val req = Request.Builder().url(url).header("User-Agent", userAgent).get().build()
@@ -137,54 +147,62 @@ class MojangClient(
 
         val part = File(versionDir, "${entry.id}.jar.part")
         // Resume: .part lama dilanjutkan lewat HTTP Range bila server mendukung
-        // (206), kalau tidak mulai dari nol (200). Batal TIDAK menghapus .part
-        // agar bisa dilanjutkan lain kali.
-        var offset = part.takeIf { it.exists() && it.length() > 0 }?.length() ?: 0L
-        try {
-            val req = Request.Builder().url(client.url).header("User-Agent", userAgent)
-                .apply { if (offset > 0) header("Range", "bytes=" + offset + "-") }.get().build()
-            http.newCall(req).execute().use { resp ->
-                when {
-                    resp.isSuccessful && resp.code == 206 -> Unit
-                    resp.isSuccessful -> { offset = 0L; part.delete() }
-                    else -> error("Unduh client.jar HTTP " + resp.code)
-                }
-                val body = resp.body ?: error("Body client.jar kosong")
-                val total = body.contentLength().takeIf { it > 0 }?.let { it + offset } ?: client.size
-                BufferedInputStream(body.byteStream(), 64 * 1024).use { input ->
-                    FileOutputStream(part, offset > 0).use { out ->
-                        val buf = ByteArray(64 * 1024)
-                        var done = offset
-                        var lastPct = -1
-                        while (true) {
-                            ensureActive() // batal = berhenti; .part dipertahankan untuk resume
-                            val n = input.read(buf)
-                            if (n < 0) break
-                            out.write(buf, 0, n)
-                            done += n
-                            if (total > 0) {
-                                val pct = (done * 100 / total).toInt()
-                                if (pct != lastPct) { lastPct = pct; onProgress(done.toFloat() / total) }
-                            } else onProgress(-1f)
+        // (206), kalau tidak mulai dari nol (200). Batal / gangguan jaringan TIDAK
+        // menghapus .part agar bisa dilanjutkan; koneksi diulang otomatis 3x.
+        var lastErr: Exception? = null
+        for (attempt in 1..3) {
+            val offset = part.takeIf { it.exists() && it.length() > 0 }?.length() ?: 0L
+            try {
+                val req = Request.Builder().url(client.url).header("User-Agent", userAgent)
+                    .apply { if (offset > 0) header("Range", "bytes=" + offset + "-") }.get().build()
+                http.newCall(req).execute().use { resp ->
+                    val start = when {
+                        resp.isSuccessful && resp.code == 206 -> offset
+                        resp.isSuccessful -> { part.delete(); 0L }
+                        else -> error("Unduh client.jar HTTP " + resp.code)
+                    }
+                    val body = resp.body ?: error("Body client.jar kosong")
+                    val total = body.contentLength().takeIf { it > 0 }?.let { it + start } ?: client.size
+                    BufferedInputStream(body.byteStream(), 64 * 1024).use { input ->
+                        FileOutputStream(part, start > 0).use { out ->
+                            val buf = ByteArray(64 * 1024)
+                            var done = start
+                            var lastPct = -1
+                            while (true) {
+                                ensureActive() // batal = berhenti; .part dipertahankan untuk resume
+                                val n = input.read(buf)
+                                if (n < 0) break
+                                out.write(buf, 0, n)
+                                done += n
+                                if (total > 0) {
+                                    val pct = (done * 100 / total).toInt()
+                                    if (pct != lastPct) { lastPct = pct; onProgress(done.toFloat() / total) }
+                                } else onProgress(-1f)
+                            }
                         }
                     }
                 }
-            }
-            if (client.sha1.isNotBlank()) {
-                val actual = sha1Hex(part)
-                check(actual.equals(client.sha1, ignoreCase = true)) {
-                    "SHA-1 client.jar tidak cocok untuk ${entry.id} (unduhan rusak?)"
+                if (client.sha1.isNotBlank()) {
+                    val actual = sha1Hex(part)
+                    if (!actual.equals(client.sha1, ignoreCase = true)) {
+                        part.delete()
+                        error("SHA-1 client.jar tidak cocok untuk ${entry.id} (unduhan rusak?)")
+                    }
                 }
+                if (jar.exists()) jar.delete()
+                check(part.renameTo(jar)) { "Gagal memasang ${entry.id}.jar" }
+                lastErr = null
+                break
+            } catch (ce: CancellationException) {
+                // .part DIPERTAHANKAN agar unduhan bisa dilanjutkan (resume).
+                throw ce
+            } catch (e: Exception) {
+                lastErr = e
+                if (attempt == 3 || (e.message ?: "").contains("HTTP 4")) break
+                delay(500L * attempt)
             }
-            if (jar.exists()) jar.delete()
-            check(part.renameTo(jar)) { "Gagal memasang ${entry.id}.jar" }
-        } catch (ce: CancellationException) {
-            // .part DIPERTAHANKAN agar unduhan bisa dilanjutkan (resume).
-            throw ce
-        } catch (e: Exception) {
-            part.delete()
-            throw e
         }
+        lastErr?.let { throw it }
         MinecraftClientFile(entry.id, jar, jar.length(), client.sha1)
     }
 
@@ -215,25 +233,29 @@ class MojangClient(
             val index = json.decodeFromString<MojangAssetIndex>(indexText)
             val objects = index.objects.values
             val objectsDir = File(assetsDir, "objects").apply { mkdirs() }
-            var done = 0
+            // Kumpulkan yang belum ada dulu, lalu unduh paralel (jauh lebih cepat
+            // daripada satu per satu). File yang sudah ada & ukurannya cocok dilewati.
+            val pending = mutableListOf<Pair<String, File>>()
             for (obj in objects) {
-                ensureActive()
                 val hash = obj.hash
-                if (hash.length >= 2) {
-                    val target = File(File(objectsDir, hash.substring(0, 2)), hash)
-                    if (!target.exists() || target.length() != obj.size) {
-                        downloadVerified(
-                            // Format resmi Mojang: /<2 karakter pertama hash>/<hash penuh>
-                            // (wiki.vg "Game files"); tanpa prefix ini server membalas 404.
-                            url = "https://resources.download.minecraft.net/" + hash.substring(0, 2) + "/" + hash,
-                            dest = target, expectedSha1 = hash,
-                        )
-                    }
+                if (hash.length < 2) continue
+                val target = File(File(objectsDir, hash.substring(0, 2)), hash)
+                if (!target.exists() || target.length() != obj.size) {
+                    pending += (
+                        // Format resmi Mojang: /<2 karakter pertama hash>/<hash penuh>
+                        // (wiki.vg "Game files"); tanpa prefix ini server membalas 404.
+                        "https://resources.download.minecraft.net/" + hash.substring(0, 2) + "/" + hash
+                    ) to target
                 }
-                done++
-                onProgress(done, objects.size)
             }
-            done
+            val already = objects.size - pending.size
+            runParallel(pending.size, ASSET_WORKERS, onDone = { finished ->
+                onProgress(already + finished, objects.size)
+            }) { i ->
+                val (url, target) = pending[i]
+                downloadVerified(url, target, target.name)
+            }
+            objects.size
         }
 
     /**
@@ -300,54 +322,102 @@ class MojangClient(
                     }
                 }
             }
-            var done = 0
-            for ((info, target) in plan) {
-                ensureActive()
-                if (!target.exists() || (info.size > 0 && target.length() != info.size)) {
-                    downloadVerified(info.url, target, info.sha1)
-                }
-                done++
-                onProgress(done, plan.size)
+            val pending = plan.filter { (info, target) ->
+                !target.exists() || (info.size > 0 && target.length() != info.size)
             }
-            done
+            val already = plan.size - pending.size
+            runParallel(pending.size, LIB_WORKERS, onDone = { finished ->
+                onProgress(already + finished, plan.size)
+            }) { i ->
+                val (info, target) = pending[i]
+                downloadVerified(info.url, target, info.sha1)
+            }
+            plan.size
         }
 
-    /** Unduh satu file streaming + verifikasi SHA-1 (bila disediakan), rename atomik. */
-    private fun downloadVerified(url: String, dest: File, expectedSha1: String) {
+    /**
+     * Unduh satu file streaming + verifikasi SHA-1 (bila disediakan), rename atomik.
+     * Mengulang otomatis hingga 3x untuk gangguan jaringan; .part dipertahankan
+     * agar unduhan dilanjutkan lewat HTTP Range (server Mojang mendukung 206).
+     */
+    private suspend fun downloadVerified(url: String, dest: File, expectedSha1: String) {
         dest.parentFile?.mkdirs()
         val part = File(dest.parentFile, dest.name + ".part")
-        // Resume lewat HTTP Range bila .part sudah ada (server Mojang mendukung 206).
-        var offset = part.takeIf { it.exists() && it.length() > 0 }?.length() ?: 0L
-        try {
-            val req = Request.Builder().url(url).header("User-Agent", userAgent)
-                .apply { if (offset > 0) header("Range", "bytes=" + offset + "-") }.get().build()
-            http.newCall(req).execute().use { resp ->
-                when {
-                    resp.isSuccessful && resp.code == 206 -> Unit
-                    resp.isSuccessful -> { offset = 0L; part.delete() }
-                    else -> error("HTTP " + resp.code + " untuk " + url)
+        var lastErr: Exception? = null
+        for (attempt in 1..3) {
+            currentCoroutineContext().ensureActive()
+            val offset = part.takeIf { it.exists() && it.length() > 0 }?.length() ?: 0L
+            try {
+                val req = Request.Builder().url(url).header("User-Agent", userAgent)
+                    .apply { if (offset > 0) header("Range", "bytes=" + offset + "-") }.get().build()
+                http.newCall(req).execute().use { resp ->
+                    val start = when {
+                        resp.isSuccessful && resp.code == 206 -> offset
+                        resp.isSuccessful -> { part.delete(); 0L }
+                        else -> error("HTTP " + resp.code + " untuk " + url)
+                    }
+                    val body = resp.body ?: error("Body kosong: " + url)
+                    BufferedInputStream(body.byteStream(), 64 * 1024).use { input ->
+                        FileOutputStream(part, start > 0).use { out ->
+                            val buf = ByteArray(64 * 1024)
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val n = input.read(buf)
+                                if (n < 0) break
+                                out.write(buf, 0, n)
+                            }
+                        }
+                    }
                 }
-                val body = resp.body ?: error("Body kosong: " + url)
-                BufferedInputStream(body.byteStream(), 64 * 1024).use { input ->
-                    FileOutputStream(part, offset > 0).use { out ->
-                        val buf = ByteArray(64 * 1024)
+                if (expectedSha1.isNotBlank()) {
+                    val actual = sha1Hex(part)
+                    if (!actual.equals(expectedSha1, ignoreCase = true)) {
+                        part.delete()
+                        error("SHA-1 tidak cocok: " + url)
+                    }
+                }
+                if (dest.exists()) dest.delete()
+                check(part.renameTo(dest)) { "Gagal memasang " + dest }
+                return
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                lastErr = e
+                if (attempt == 3 || (e.message ?: "").contains("HTTP 4")) break
+                delay(500L * attempt)
+            }
+        }
+        throw lastErr ?: error("Gagal mengunduh " + url)
+    }
+
+    /** Jalankan [block] untuk indeks 0..total-1 memakai [workers] thread paralel. */
+    private suspend fun runParallel(
+        total: Int, workers: Int,
+        onDone: (Int) -> Unit,
+        block: suspend (Int) -> Unit,
+    ) = coroutineScope {
+        if (total <= 0) return@coroutineScope
+        val threads = workers.coerceIn(1, total)
+        val next = AtomicInteger(0)
+        val done = AtomicInteger(0)
+        val pool = Executors.newFixedThreadPool(threads) { runnable ->
+            Thread(runnable, "axel-mojang-dl").apply { isDaemon = true }
+        }.asCoroutineDispatcher()
+        try {
+            coroutineScope {
+                repeat(threads) {
+                    launch(pool) {
                         while (true) {
-                            val n = input.read(buf)
-                            if (n < 0) break
-                            out.write(buf, 0, n)
+                            val i = next.getAndIncrement()
+                            if (i >= total) break
+                            block(i)
+                            onDone(done.incrementAndGet())
                         }
                     }
                 }
             }
-            if (expectedSha1.isNotBlank()) {
-                val actual = sha1Hex(part)
-                check(actual.equals(expectedSha1, ignoreCase = true)) { "SHA-1 tidak cocok: $url" }
-            }
-            if (dest.exists()) dest.delete()
-            check(part.renameTo(dest)) { "Gagal memasang $dest" }
-        } catch (e: Exception) {
-            part.delete()
-            throw e
+        } finally {
+            pool.close()
         }
     }
 

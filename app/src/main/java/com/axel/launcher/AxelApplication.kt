@@ -15,7 +15,11 @@ import com.axel.launcher.feature.launch.runtime.PojavRuntimeInstaller
 import com.axel.launcher.feature.minecraft.MojangClient
 import com.axel.launcher.feature.modrinth.ModrinthClient
 import okhttp3.OkHttpClient
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 
 /**
  * Satu-satunya tempat yang menyentuh Context global, dan itu pun hanya
@@ -37,14 +41,25 @@ class AxelApplication : Application() {
     lateinit var modLoaderClient: ModLoaderClient
         private set
 
-    /** Folder bersama client.jar resmi: <filesDir>/minecraft/<versi>/ */
-    val minecraftRoot: File get() = File(filesDir, "minecraft")
+    /**
+     * Root penyimpanan file game/Minecraft: Android/data (getExternalFilesDir)
+     * bila tersedia — mudah diakses pengguna lewat file manager — dengan
+     * fallback ke filesDir internal. Folder instance juga berada di sini.
+     */
+    val storageRoot: File get() = getExternalFilesDir(null) ?: filesDir
+
+    /** Folder bersama client.jar resmi: <storageRoot>/minecraft/<versi>/ */
+    val minecraftRoot: File get() = File(storageRoot, "minecraft")
 
     /** Pemeriksa kesiapan runtime (file Mojang + JVM Android + bridge LWJGL). */
     lateinit var runtimeManager: RuntimeManager
         private set
 
-    /** Folder runtime native (JVM Android + bridge) — dipasok sebagai .so terpisah nanti. */
+    /**
+     * Folder runtime native (JVM Android + bridge). SENGAJA tetap di filesDir
+     * internal (bukan Android/data) agar dlopen/eksekusi libjvm.so & libpojavexec.so
+     * andal tanpa bergantung izin folder eksternal.
+     */
     val runtimeRoot: File get() = File(filesDir, "runtime")
     lateinit var perfTuning: PerfTuning
         private set
@@ -77,6 +92,13 @@ class AxelApplication : Application() {
         val http = OkHttpClient.Builder()
             .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
             .readTimeout(60, java.util.concurrent.TimeUnit.SECONDS)
+            // Pool besar: unduhan Mojang paralel (aset/library) butuh banyak
+            // koneksi bersamaan ke host yang sama (default OkHttp hanya 5).
+            .dispatcher(okhttp3.Dispatcher().apply {
+                maxRequests = 64
+                maxRequestsPerHost = 16
+            })
+            .connectionPool(okhttp3.ConnectionPool(24, 5, java.util.concurrent.TimeUnit.MINUTES))
             .build()
         modrinthClient = ModrinthClient(http)
         mojangClient = MojangClient(http)
@@ -85,12 +107,72 @@ class AxelApplication : Application() {
             minecraftRoot, runtimeRoot,
             pojavInstaller = PojavRuntimeInstaller(runtimeRoot, http),
         )
-        instanceRepository = InstanceRepository(root)
+        // Pindahkan data lama (minecraft/ & instances/ di filesDir internal) ke
+        // Android/data sekali saja. Dibatasi tunggu 1,5 dtk agar tidak ANR; sisanya
+        // lanjut di thread latar (pola kerja file tidak terpengaruh).
+        val external = getExternalFilesDir(null)
+        if (external != null && external != filesDir) {
+            val marker = File(external, ".migrated-from-internal-v1")
+            if (!marker.exists()) {
+                val t = Thread {
+                    runCatching { migrateLegacyStorage(filesDir, external) }
+                    runCatching { marker.createNewFile() }
+                }.apply { isDaemon = true; name = "axel-storage-migrate" }
+                t.start()
+                runCatching { t.join(1500) }
+            }
+            instanceRepository = InstanceRepository(external)
+        } else {
+            instanceRepository = InstanceRepository(root)
+        }
 
         backgroundSettings = BackgroundSettings(applicationContext)
 
         // Sistem AOE (OptimizationEngine, DeviceDetector, ThermalManager, dll.) sudah dihapus.
         // onTrimMemory di-handle MainActivity: bersihkan cache Coil saat menipis.
+    }
+
+    /**
+     * Salin folder lama [name] dari [fromRoot] ke [toRoot] secara streaming.
+     * Sumber dihapus HANYA bila semua file sudah tersalin dengan ukuran sama.
+     */
+    private fun migrateLegacyStorage(fromRoot: File, toRoot: File) {
+        for (name in listOf("minecraft", "instances")) {
+            val src = File(fromRoot, name)
+            if (!src.exists() || !src.isDirectory) continue
+            val dst = File(toRoot, name)
+            var allOk = true
+            src.walkTopDown().forEach { f ->
+                if (f.isFile) {
+                    val rel = f.relativeTo(src).path
+                    val out = File(dst, rel)
+                    if (out.exists() && out.length() == f.length()) return@forEach
+                    out.parentFile?.mkdirs()
+                    val tmp = File(out.parentFile, out.name + ".migrate")
+                    val ok = runCatching {
+                        BufferedInputStream(FileInputStream(f), 64 * 1024).use { input ->
+                            BufferedOutputStream(FileOutputStream(tmp), 64 * 1024).use { o ->
+                                val buf = ByteArray(64 * 1024)
+                                while (true) {
+                                    val n = input.read(buf)
+                                    if (n < 0) break
+                                    o.write(buf, 0, n)
+                                }
+                            }
+                        }
+                        tmp.length() == f.length() && tmp.renameTo(out)
+                    }.getOrDefault(false)
+                    if (!ok) {
+                        runCatching { tmp.delete() }
+                        allOk = false
+                    }
+                }
+            }
+            if (allOk) {
+                // Hapus sumber hanya bila seluruh file sudah ada di tujuan.
+                src.deleteRecursively()
+            }
+        }
     }
 
     /** Dipanggil MainActivity.onTrimMemory(). */

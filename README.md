@@ -229,6 +229,12 @@ Ini bagian terpenting — jangan lewati sebelum menulis kode launch.
 ## 0.9.28 — Fix import MojangClient di panel Mainkan
 - Menambahkan import `MojangClient` yang hilang di `GameLaunchPanel.kt` (penyebab gagal kompilasi CI 0.9.27). Audit statis internal: import, tanda tangan fungsi, simbol JNI, dan keseimbangan kurung semua diverifikasi.
 
+## 0.9.35 — Unduh di latar belakang, lebih cepat, simpan di Android/data
+- Unduhan Minecraft (client, assets, libraries, loader, modpack) kini berjalan di **foreground service** dengan notifikasi progres di channel **Unduhan Minecraft** — tetap berjalan saat popup ditutup, aplikasi di-minimize, atau layar mati. Bila wizard dibuka lagi saat unduhan masih berjalan, langkah unduh langsung tampil; tombol **Batalkan unduhan** menyimpan file `.part` agar bisa dilanjutkan.
+- Unduhan lebih cepat: aset Mojang diunduh paralel 12 worker dan libraries 8 worker, koneksi ulang otomatis hingga 3x dengan resume HTTP Range, pool koneksi OkHttp diperbesar.
+- File Minecraft dan semua instance kini disimpan di **Android/data/com.axel.launcher/files/** (`minecraft/`, `instances/`) sehingga terlihat lewat file manager; data lama dipindahkan otomatis sekali saat pertama buka. Runtime JRE/.so tetap di penyimpanan internal aplikasi agar eksekusi native andal.
+- Android 13+ meminta izin notifikasi saat mulai unduh (opsional; unduhan tetap jalan walau ditolak). Catatan jujur: belum dikompilasi/diuji di perangkat.
+
 ## 0.9.34 — Login akun Minecraft Microsoft (online)
 - Tombol **👤 Login** sekarang membuka dialog akun: **Login dengan Microsoft** menampilkan kode 8 karakter + tombol salin/buka browser, lalu otomatis menunggu hingga login selesai di halaman Microsoft. Alur: device code Live Connect (`login.live.com`, client ID publik launcher `00000000402b5328`) → token MSA + refresh token → Xbox Live → XSTS → `login_with_xbox` → profil Minecraft. Galat diterjemahkan ke bahasa Indonesia (tidak punya Minecraft Java, belum punya akun Xbox, akun anak, wilayah, banned, kode kedaluwarsa, dll.).
 - Token disimpan lokal di prefs `axel_ms_account` dan di-refresh otomatis saat aplikasi dibuka atau sebelum game dimulai; peluncuran memakai username, UUID, token asli, dan `--userType msa`. Bila belum login Microsoft, akun offline lama tetap dipakai (accessToken 0).

@@ -2,8 +2,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
-    <!-- Penyimpanan: gunakan scoped storage (filesDir sendiri) — tidak butuh izin luas. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Penyimpanan: filesDir sendiri + getExternalFilesDir (Android/data) — tanpa izin luas. -->
 
     <application
         android:name=".AxelApplication"
@@ -23,6 +26,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Unduhan Minecraft di latar belakang (foreground service dataSync). -->
+        <service
+            android:name=".feature.instance.MinecraftDownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
         <!-- TIDAK ada <service> MediaSessionService: kelas itu abstrak dan
              tidak ada subclass di kode. Musik memakai MediaSession in-process

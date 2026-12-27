@@ -173,6 +173,8 @@ object MicrosoftAuth {
             }
             delay(interval * 1000L)
         }
+        @Suppress("UNREACHABLE_CODE")
+        throw MicrosoftAuthException("Login Microsoft gagal.")
     }
 
     /** Perbarui token Minecraft memakai refresh token Microsoft yang tersimpan. */

@@ -11,7 +11,13 @@ versi, atau keputusan teknis penting.**
   Kotlin + Jetpack Compose. Gaya PojavLauncher, tanpa root, semua perubahan bisa
   dibalik (tidak mengubah file sistem).
 - **Target pengguna**: HP Android 10+ (minSdk 26, targetSdk 28, compileSdk 35).
-- **Versi saat ini**: `0.9.34` (versionCode 45) — lihat `app/build.gradle.kts`.
+- **Versi saat ini**: `0.9.35` (versionCode 46) — lihat `app/build.gradle.kts`.
+- **Penyimpanan**: file Minecraft + instance disimpan di `Android/data`
+  (`getExternalFilesDir(null)`), fallback `filesDir`; runtime JRE/.so tetap di
+  `filesDir/runtime` (alasan dlopen). Migrasi sekali jalan dari `filesDir` lama
+  (marker `.migrated-from-internal-v1`). Unduhan berjalan di foreground service
+  `MinecraftDownloadService` (channel `axel_download`, dataSync) lewat
+  `InstanceDownloader` (StateFlow), jadi tetap berjalan di latar belakang.
 - **Fitur utama**: Instance Manager (wizard popup), unduh Minecraft resmi dari
   Mojang (client, assets, libraries, natives), Modrinth (mod & modpack), loader
   resmi Fabric/Quilt/Forge/NeoForge, background dinamis + palet warna, pemutar
@@ -70,7 +76,9 @@ app/src/main/java/com/axel/launcher/
   feature/account/MicrosoftLoginDialog.kt  dialog akun: login Microsoft, offline, logout
   feature/background/*               DynamicBackground, BackgroundSettings
   feature/instance/*                 InstanceModels, InstanceRepository (JSON per instance),
-                                     InstanceViewModel
+                                     InstanceViewModel, InstanceDownloader (unduh latar
+                                     belakang, StateFlow), MinecraftDownloadService
+                                     (foreground service + notifikasi progres)
   feature/minecraft/*                MojangClient (API resmi Mojang, streaming, SHA-1),
                                      (dihapus 0.9.5 — kini wizard instance)
   feature/modrinth/*                 ModrinthClient (API v2), DownloadQueue
@@ -359,6 +367,8 @@ Lokasi data runtime: `filesDir/runtime/` (`jre17/`, `lwjgl-bridge/`,
 - 0.9.21/32: bundel JRE17 juga — assets/pojav-runtime/jre17/ (universal.tar.xz + bin-arm64.tar.xz dari components/jre-new Pojav, Java 17.0.14). installBundledRuntime kini mengekstrak JRE17 ke runtime/jre17 DAN JRE21 ke runtime/jre21 (marker .bundled-pojav-v2), plus helper isJre17Installed; RuntimeManager memilih JRE17 untuk MC yang butuh ≤17 dan JRE21 untuk ≥21. Cek kurung stripper: seimbang.
 
 - 0.9.22/33: fix compile CI 0.9.21 — jre17Dir (tidak ada) diganti jreDir pada ekstraksi JRE17 bawaan.
+
+- 0.9.35/46: unduhan latar belakang + percepatan + simpan di Android/data — `InstanceDownloader` (object ber-scope aplikasi, StateFlow state unduhan, memindahkan alur unduh dari wizard; tombol batal mempertahankan .part) dan `MinecraftDownloadService` (foreground service tipe dataSync, channel `axel_download`, notifikasi progres/selesai/gagal/batal); manifest menambah izin FOREGROUND_SERVICE, FOREGROUND_SERVICE_DATA_SYNC, POST_NOTIFICATIONS + deklarasi service. `AxelApplication`: storageRoot = getExternalFilesDir(null) ?: filesDir untuk minecraftRoot dan InstanceRepository; runtimeRoot tetap filesDir/runtime; migrasi sekali jalan minecraft/ & instances/ dari filesDir (streaming 64 KB, sumber dihapus hanya bila semua file tersalin, marker `.migrated-from-internal-v1`, join maks 1,5 dtk di onCreate lalu lanjut thread latar). `MojangClient`: unduhan aset paralel 12 worker & library 8 worker (`runParallel`), retry 3x + resume HTTP Range, .part dipertahankan; OkHttp pool diperbesar (maxRequests 64, perHost 16, ConnectionPool 24). Wizard: start unduh lewat service, mengamati `InstanceDownloader.state`, minta izin notifikasi Android 13+, langsung menampilkan unduhan aktif bila wizard dibuka lagi. Fix kompilasi 0.9.34: `MicrosoftAuth.pollAndSignIn` return type + koma `GameSettings`. Cek statis kurung/string; BELUM dikompilasi/diuji di perangkat.
 
 - 0.9.34/45: login akun Minecraft Microsoft — file baru `feature/account/MicrosoftAuth.kt` (device code login.live.com MBI_SSL + polling, refresh token, Xbox Live `t=`/`d=`, XSTS + terjemahan XErr, login_with_xbox, profil; MicrosoftAccountStore di prefs `axel_ms_account`) dan `MicrosoftLoginDialog.kt` (login Microsoft dengan kode + salin/buka browser/polling/batal, opsi offline, logout). `RuntimeManager.buildLaunchSpec` menerima parameter opsional `accessToken`/`uuid`/`userType` (default offline lama); `GameLaunchPanel` menerima `msAccount`/`onAccountUpdated`, me-refresh token kedaluwarsa sebelum meluncur, dan memakai username/UUID/token asli + `--userType msa`. MainActivity memuat akun dari prefs, refresh saat start bila kedaluwarsa, menampilkan nama akun Microsoft di sidebar/Setting/avatar, dan memakai `MicrosoftLoginDialog`. Cek statis kurung/string lolos; BELUM dikompilasi/diuji di perangkat.
 

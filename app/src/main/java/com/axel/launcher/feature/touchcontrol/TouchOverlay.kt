@@ -39,6 +39,10 @@ fun TouchOverlay(
     onButton: (OverlayFeature, Boolean) -> Unit,
     modifier: Modifier = Modifier,
     onMove: ((OverlayFeature, Float, Float) -> Unit)? = null,
+    /** Tombol yang sedang dipilih di editor (disorot). */
+    selectedFeature: OverlayFeature? = null,
+    /** Dipanggil saat pengguna mulai menggeser tombol (mode kustomisasi). */
+    onSelect: ((OverlayFeature) -> Unit)? = null,
 ) {
     val shown = remember(theme.layouts, visibleFeatures) {
         theme.layouts.filter { it.feature in visibleFeatures }
@@ -61,9 +65,11 @@ fun TouchOverlay(
                 layout = layout,
                 modifier = Modifier.offset(x = x, y = y),
                 dragMode = onMove != null,
+                selected = selectedFeature == layout.feature,
                 availWpx = with(density) { availW.toPx() },
                 availHpx = with(density) { availH.toPx() },
                 onPressed = { pressed -> onButton(layout.feature, pressed) },
+                onDragStart = { onSelect?.invoke(layout.feature) },
                 onDragDelta = { dx, dy -> onMove?.invoke(layout.feature, dx, dy) },
             )
         }
@@ -127,9 +133,11 @@ private fun OverlayButton(
     layout: ControlButtonLayout,
     modifier: Modifier,
     dragMode: Boolean,
+    selected: Boolean,
     availWpx: Float,
     availHpx: Float,
     onPressed: (Boolean) -> Unit,
+    onDragStart: () -> Unit,
     onDragDelta: (Float, Float) -> Unit,
 ) {
     var pressed by remember(layout.feature) { mutableStateOf(false) }
@@ -139,7 +147,10 @@ private fun OverlayButton(
     val interaction = if (dragMode) {
         Modifier.pointerInput(layout.feature) {
             detectDragGestures(
-                onDragStart = { dragged = true },
+                onDragStart = {
+                    dragged = true
+                    onDragStart()
+                },
                 onDrag = { change, dragAmount ->
                     change.consume()
                     // Ubah piksel geser menjadi delta fraksi (-1..1 relatif setengah ruang).
@@ -175,13 +186,14 @@ private fun OverlayButton(
             .clip(shape)
             .background(
                 when {
-                    dragMode && dragged -> theme.accent.copy(alpha = 0.85f)
+                    dragMode && (dragged || selected) -> theme.accent.copy(alpha = 0.85f)
                     pressed -> theme.accent.copy(alpha = 0.85f)
                     else -> theme.container
                 }
             )
             .border(
                 when {
+                    dragMode && selected -> 4.dp
                     dragMode -> 2.5.dp
                     pressed -> 3.dp
                     else -> 2.dp
@@ -194,7 +206,7 @@ private fun OverlayButton(
     ) {
         Text(
             labelFor(layout.feature),
-            color = if (pressed || (dragMode && dragged)) theme.container else theme.iconTint,
+            color = if (pressed || (dragMode && (dragged || selected))) theme.container else theme.iconTint,
             style = androidx.compose.material3.MaterialTheme.typography.labelMedium,
         )
     }

@@ -1,6 +1,8 @@
 package com.axel.launcher.feature.touchcontrol
 
+import android.graphics.ColorDrawable
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -8,8 +10,17 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 
 /**
  * Panel kustomisasi kontrol sentuh:
@@ -30,17 +41,24 @@ fun ControlPanel(
 ) {
     val jumpSize = theme.layouts.firstOrNull { it.feature == OverlayFeature.JUMP }?.sizeDp ?: 76f
     val opacity = theme.layouts.firstOrNull { it.feature == OverlayFeature.JUMP }?.opacity ?: 1f
+    var editorOpen by remember { mutableStateOf(false) }
 
     Column(modifier.fillMaxWidth()) {
         Text("Kustomisasi Kontrol Sentuh", style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
         Spacer(Modifier.height(4.dp))
         Text(
-            "Geser tombol di pratinjau untuk memindahkannya. Tambah/hapus tombol lewat chip di bawah. " +
+            "Cara termudah: buka editor layar penuh lalu geser tombol langsung di ukuran layar asli. " +
+                "Pratinjau kecil di bawah juga bisa digeser, tetapi lebih sempit. Tambah/hapus tombol lewat chip. " +
                 "Posisi & ukuran tersimpan otomatis dan dipakai saat bermain.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        Spacer(Modifier.height(8.dp))
+        Button(
+            onClick = { editorOpen = true },
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("⛶ Atur Kontrol di Layar Penuh") }
         Spacer(Modifier.height(10.dp))
 
         Text("Tema", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
@@ -157,6 +175,141 @@ fun ControlPanel(
             Spacer(Modifier.height(6.dp))
             Text(lastPressed, style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.primary)
+        }
+    }
+
+    if (editorOpen) {
+        ControlFullscreenEditor(
+            theme = theme,
+            visibleFeatures = visibleFeatures,
+            onThemeChanged = onThemeChanged,
+            onDismiss = { editorOpen = false },
+        )
+    }
+}
+
+/**
+ * Editor kontrol layar penuh: tombol overlay digambar dalam ukuran asli di atas
+ * seluruh layar (status/nav bar disembunyikan), sehingga geser posisi jauh lebih
+ * presisi daripada pratinjau kecil. Tombol yang digeser otomatis terpilih dan
+ * ukurannya bisa diatur lewat slider di bilah atas.
+ */
+@Composable
+private fun ControlFullscreenEditor(
+    theme: OverlayTheme,
+    visibleFeatures: Set<OverlayFeature>,
+    onThemeChanged: (OverlayTheme) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = false,
+        ),
+    ) {
+        val view = LocalView.current
+        DisposableEffect(Unit) {
+            val window = (view.parent as? DialogWindowProvider)?.window
+            if (window != null) {
+                window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.BLACK))
+                WindowCompat.setDecorFitsSystemWindows(window, false)
+                val c = WindowCompat.getInsetsController(window, window.decorView)
+                c.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                c.hide(WindowInsetsCompat.Type.systemBars())
+            }
+            onDispose { }
+        }
+        var selected by remember { mutableStateOf<OverlayFeature?>(null) }
+        val selLayout = selected?.let { f -> theme.layouts.firstOrNull { it.feature == f } }
+        Box(Modifier.fillMaxSize().background(Color(0xFF0B0F14))) {
+            // Garis bantu 10% layar untuk perataan posisi.
+            Canvas(Modifier.fillMaxSize()) {
+                val grid = Color.White.copy(alpha = 0.08f)
+                for (i in 1..9) {
+                    val x = size.width * i / 10f
+                    val y = size.height * i / 10f
+                    drawLine(grid, Offset(x, 0f), Offset(x, size.height), 1f)
+                    drawLine(grid, Offset(0f, y), Offset(size.width, y), 1f)
+                }
+                val mid = Color.White.copy(alpha = 0.16f)
+                drawLine(mid, Offset(size.width / 2f, 0f), Offset(size.width / 2f, size.height), 2f)
+                drawLine(mid, Offset(0f, size.height / 2f), Offset(size.width, size.height / 2f), 2f)
+            }
+            TouchOverlay(
+                theme = theme,
+                visibleFeatures = visibleFeatures,
+                onButton = { _, _ -> },
+                onMove = { feature, dx, dy ->
+                    val cur = theme.layouts.firstOrNull { it.feature == feature }
+                        ?: ControlButtonLayout(feature)
+                    val nx = (cur.offsetXFraction + dx).coerceIn(-1f, 1f)
+                    val ny = (cur.offsetYFraction + dy).coerceIn(-1f, 1f)
+                    onThemeChanged(theme.withLayout(cur.copy(offsetXFraction = nx, offsetYFraction = ny)))
+                },
+                selectedFeature = selected,
+                onSelect = { selected = it },
+                modifier = Modifier.fillMaxSize(),
+            )
+            Card(
+                Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(8.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xF00B0F14)),
+                border = BorderStroke(1.5.dp, theme.accent.copy(alpha = 0.7f)),
+            ) {
+                Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "Atur Kontrol — Layar Penuh",
+                            color = Color.White,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedButton(onClick = {
+                            onThemeChanged(theme.copy(layouts = OverlayTheme.defaultLayout()))
+                            selected = null
+                        }) { Text("Reset Posisi", color = Color.White) }
+                        Spacer(Modifier.width(8.dp))
+                        Button(onClick = onDismiss) { Text("✓ Selesai") }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Geser tombol untuk memindahkan posisinya di layar penuh. Tombol yang terakhir digeser " +
+                            "akan tersorot — atur ukurannya lewat slider di kanan. Semua perubahan langsung tersimpan.",
+                        color = Color.White.copy(alpha = 0.8f),
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        val label = selected?.let { featureLabel(it) } ?: "Belum ada tombol dipilih"
+                        Text(
+                            if (selLayout != null) "Terpilih: " + label + " (" + selLayout.sizeDp.toInt() + "dp)"
+                            else label,
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        if (selLayout != null) {
+                            Spacer(Modifier.width(12.dp))
+                            Text("Ukuran", color = Color.White.copy(alpha = 0.8f),
+                                style = MaterialTheme.typography.labelSmall)
+                            Slider(
+                                value = selLayout.sizeDp,
+                                onValueChange = { v ->
+                                    onThemeChanged(theme.withLayout(selLayout.copy(sizeDp = v)))
+                                },
+                                valueRange = 40f..150f,
+                                modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                            )
+                            Text(selLayout.sizeDp.toInt().toString() + "dp", color = Color.White,
+                                style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+            }
         }
     }
 }

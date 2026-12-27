@@ -229,6 +229,11 @@ Ini bagian terpenting — jangan lewati sebelum menulis kode launch.
 ## 0.9.28 — Fix import MojangClient di panel Mainkan
 - Menambahkan import `MojangClient` yang hilang di `GameLaunchPanel.kt` (penyebab gagal kompilasi CI 0.9.27). Audit statis internal: import, tanda tangan fungsi, simbol JNI, dan keseimbangan kurung semua diverifikasi.
 
+## 0.9.30 — Game fullscreen & editor kontrol layar penuh
+- **Saat bermain fullscreen**: layar game dibuka dalam Dialog layar penuh yang menutupi seluruh layar (termasuk rail & judul launcher), menyembunyikan status/nav bar (swipe untuk memunculkan sementara), layar tetap menyala, mendukung layar ber-cutout, dan tombol Back tidak menutup activity.
+- **Editor kontrol layar penuh**: tombol “⛶ Atur Kontrol di Layar Penuh” di tab Kontrol/Setting membuka editor satu layar penuh dengan kisi bantu; tombol digeser 1:1 mengikuti jari, tombol terakhir yang digeser tersorot dan ukurannya diatur lewat slider 40–150dp, ada Reset Posisi dan Selesai. Pratinjau kecil di panel tetap tersedia.
+- Catatan jujur: belum dikompilasi/diuji di perangkat; perubahan hanya lolos cek statis.
+
 ## 0.9.29 — Fix peluncuran (kelas utama/JVM terpakai) & Music Player YouTube Music
 - **Fix "kelas utama tidak ditemukan di classpath"**: `invokeMain` di `axel_bridge.cpp` kini mencari kelas utama lewat `ClassLoader.getSystemClassLoader().loadClass`, dengan fallback `URLClassLoader` dari `AXEL_CLASSPATH` + set context class loader dan log diagnostik classpath. `client.jar` divalidasi benar-benar berisi kelas utama dari `version.json`; bila tidak, dianggap belum lengkap dan diunduh ulang oleh `ensureMojangFiles`.
 - **Sesi JVM terpakai**: `nativeIsJvmUsed`/`NativeBridge.isJvmUsed` dipakai `RuntimeStatus.jvmUsed`; `playable` false dan panel Mainkan menampilkan instruksi force stop alih-alih membuka game yang pasti gagal. Warning palsu library ber-classifier (`natives-linux`) dihapus dari classpath.

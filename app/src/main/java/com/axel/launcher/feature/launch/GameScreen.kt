@@ -1,7 +1,10 @@
 package com.axel.launcher.feature.launch
 
+import android.graphics.ColorDrawable
+import android.os.Build
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import android.view.WindowManager
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -14,9 +17,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.axel.launcher.feature.launch.nativebridge.NativeBridge
 import com.axel.launcher.feature.touchcontrol.OverlayFeature
 import com.axel.launcher.feature.touchcontrol.OverlayTheme
@@ -39,6 +49,58 @@ import kotlinx.coroutines.delay
  */
 @Composable
 fun GameScreen(
+    args: List<String>,
+    env: Map<String, String>,
+    theme: OverlayTheme,
+    visibleFeatures: Set<OverlayFeature>,
+    onExit: () -> Unit,
+    modifier: Modifier = Modifier,
+    warnings: List<String> = emptyList(),
+) {
+    // Dialog layar penuh: menutupi seluruh layar (termasuk rail & bilah judul
+    // launcher) dan menyembunyikan status/nav bar saat bermain.
+    Dialog(
+        onDismissRequest = { /* tidak ditutup lewat Back; keluar lewat tombol Keluar */ },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+            dismissOnBackPress = true, // Back ditelan agar tidak menutup activity saat bermain
+            dismissOnClickOutside = false,
+        ),
+    ) {
+        val view = LocalView.current
+        DisposableEffect(Unit) {
+            val window = (view.parent as? DialogWindowProvider)?.window
+            if (window != null) {
+                window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.BLACK))
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or WindowManager.LayoutParams.FLAG_FULLSCREEN)
+                WindowCompat.setDecorFitsSystemWindows(window, false)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    val attrs = window.attributes
+                    attrs.layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    window.attributes = attrs
+                }
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+            }
+            onDispose { /* jendela dialog ditutup; status bar activity kembali normal */ }
+        }
+        GameScreenBody(
+            args = args,
+            env = env,
+            theme = theme,
+            visibleFeatures = visibleFeatures,
+            onExit = onExit,
+            modifier = modifier,
+            warnings = warnings,
+        )
+    }
+}
+
+@Composable
+private fun GameScreenBody(
     args: List<String>,
     env: Map<String, String>,
     theme: OverlayTheme,

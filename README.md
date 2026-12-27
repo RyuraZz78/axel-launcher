@@ -229,6 +229,10 @@ Ini bagian terpenting — jangan lewati sebelum menulis kode launch.
 ## 0.9.28 — Fix import MojangClient di panel Mainkan
 - Menambahkan import `MojangClient` yang hilang di `GameLaunchPanel.kt` (penyebab gagal kompilasi CI 0.9.27). Audit statis internal: import, tanda tangan fungsi, simbol JNI, dan keseimbangan kurung semua diverifikasi.
 
+## 0.9.36 — Bar progres unduhan di bawah layar
+- Selama unduhan Minecraft berjalan, muncul **bar progres di bagian bawah layar** (berlaku di semua tab, walau popup wizard ditutup): fase unduhan, progress bar, persentase, dan tombol **Batalkan**. Setelah selesai/gagal/dibatalkan bar tetap tampil dengan tombol **Tutup**; daftar instance otomatis diperbarui saat unduhan selesai. Bar hanya disembunyikan saat bermain (GameScreen fullscreen).
+- Catatan jujur: belum dikompilasi/diuji di perangkat.
+
 ## 0.9.35 — Unduh di latar belakang, lebih cepat, simpan di Android/data
 - Unduhan Minecraft (client, assets, libraries, loader, modpack) kini berjalan di **foreground service** dengan notifikasi progres di channel **Unduhan Minecraft** — tetap berjalan saat popup ditutup, aplikasi di-minimize, atau layar mati. Bila wizard dibuka lagi saat unduhan masih berjalan, langkah unduh langsung tampil; tombol **Batalkan unduhan** menyimpan file `.part` agar bisa dilanjutkan.
 - Unduhan lebih cepat: aset Mojang diunduh paralel 12 worker dan libraries 8 worker, koneksi ulang otomatis hingga 3x dengan resume HTTP Range, pool koneksi OkHttp diperbesar.

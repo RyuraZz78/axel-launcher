@@ -11,7 +11,7 @@ versi, atau keputusan teknis penting.**
   Kotlin + Jetpack Compose. Gaya PojavLauncher, tanpa root, semua perubahan bisa
   dibalik (tidak mengubah file sistem).
 - **Target pengguna**: HP Android 10+ (minSdk 26, targetSdk 28, compileSdk 35).
-- **Versi saat ini**: `0.9.35` (versionCode 46) — lihat `app/build.gradle.kts`.
+- **Versi saat ini**: `0.9.36` (versionCode 47) — lihat `app/build.gradle.kts`.
 - **Penyimpanan**: file Minecraft + instance disimpan di `Android/data`
   (`getExternalFilesDir(null)`), fallback `filesDir`; runtime JRE/.so tetap di
   `filesDir/runtime` (alasan dlopen). Migrasi sekali jalan dari `filesDir` lama
@@ -367,6 +367,8 @@ Lokasi data runtime: `filesDir/runtime/` (`jre17/`, `lwjgl-bridge/`,
 - 0.9.21/32: bundel JRE17 juga — assets/pojav-runtime/jre17/ (universal.tar.xz + bin-arm64.tar.xz dari components/jre-new Pojav, Java 17.0.14). installBundledRuntime kini mengekstrak JRE17 ke runtime/jre17 DAN JRE21 ke runtime/jre21 (marker .bundled-pojav-v2), plus helper isJre17Installed; RuntimeManager memilih JRE17 untuk MC yang butuh ≤17 dan JRE21 untuk ≥21. Cek kurung stripper: seimbang.
 
 - 0.9.22/33: fix compile CI 0.9.21 — jre17Dir (tidak ada) diganti jreDir pada ekstraksi JRE17 bawaan.
+
+- 0.9.36/47: bar progres unduhan di bagian bawah layar launcher (`DownloadBottomBar` di MainActivity, di luar konten tab sehingga tampil di semua tab selama unduhan berjalan; menampilkan judul/fase, progress bar + persen, tombol Batalkan saat berjalan, dan tombol Tutup saat selesai/gagal/batal; `vm.refresh()` otomatis saat unduhan selesai; tersembunyi saat GameScreen fullscreen). Cek statis kurung; BELUM dikompilasi/diuji di perangkat.
 
 - 0.9.35/46: unduhan latar belakang + percepatan + simpan di Android/data — `InstanceDownloader` (object ber-scope aplikasi, StateFlow state unduhan, memindahkan alur unduh dari wizard; tombol batal mempertahankan .part) dan `MinecraftDownloadService` (foreground service tipe dataSync, channel `axel_download`, notifikasi progres/selesai/gagal/batal); manifest menambah izin FOREGROUND_SERVICE, FOREGROUND_SERVICE_DATA_SYNC, POST_NOTIFICATIONS + deklarasi service. `AxelApplication`: storageRoot = getExternalFilesDir(null) ?: filesDir untuk minecraftRoot dan InstanceRepository; runtimeRoot tetap filesDir/runtime; migrasi sekali jalan minecraft/ & instances/ dari filesDir (streaming 64 KB, sumber dihapus hanya bila semua file tersalin, marker `.migrated-from-internal-v1`, join maks 1,5 dtk di onCreate lalu lanjut thread latar). `MojangClient`: unduhan aset paralel 12 worker & library 8 worker (`runParallel`), retry 3x + resume HTTP Range, .part dipertahankan; OkHttp pool diperbesar (maxRequests 64, perHost 16, ConnectionPool 24). Wizard: start unduh lewat service, mengamati `InstanceDownloader.state`, minta izin notifikasi Android 13+, langsung menampilkan unduhan aktif bila wizard dibuka lagi. Fix kompilasi 0.9.34: `MicrosoftAuth.pollAndSignIn` return type + koma `GameSettings`. Cek statis kurung/string; BELUM dikompilasi/diuji di perangkat.
 

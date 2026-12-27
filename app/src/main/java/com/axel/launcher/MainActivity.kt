@@ -48,6 +48,8 @@ import com.axel.launcher.feature.account.MicrosoftAuth
 import com.axel.launcher.feature.account.MicrosoftLoginDialog
 import com.axel.launcher.feature.background.BackgroundSource
 import com.axel.launcher.feature.background.DynamicBackground
+import com.axel.launcher.feature.instance.DownloadState
+import com.axel.launcher.feature.instance.InstanceDownloader
 import com.axel.launcher.feature.instance.InstanceViewModel
 import com.axel.launcher.feature.instance.CreateInstanceWizard
 import com.axel.launcher.feature.instance.ManageInstanceCard
@@ -207,6 +209,15 @@ private fun AxelAppRoot(app: AxelApplication) {
         var autoPlayInstanceId by remember { mutableStateOf<String?>(null) }
         // Saat tidak null: hanya GameScreen yang dikomposisi — UI launcher tidak dirender.
         var activeGame by remember { mutableStateOf<ActiveGame?>(null) }
+        // State unduhan latar belakang untuk bar progres di bagian bawah layar.
+        val downloadState by InstanceDownloader.state.collectAsState()
+        var downloadBarDismissed by remember { mutableStateOf(false) }
+        LaunchedEffect(downloadState?.running, downloadState?.request?.instanceId) {
+            if (downloadState?.running == true) downloadBarDismissed = false
+        }
+        LaunchedEffect(downloadState?.done, downloadState?.request?.instanceId) {
+            if (downloadState?.done == true) vm.refresh()
+        }
 
         val pickBackground = rememberLauncherForActivityResult(
             ActivityResultContracts.OpenDocument()
@@ -245,7 +256,8 @@ private fun AxelAppRoot(app: AxelApplication) {
                 onExit = { activeGame = null },
                 modifier = Modifier.fillMaxSize(),
             )
-        } else Row(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        } else Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+            Row(Modifier.fillMaxWidth().weight(1f)) {
 
             // ── KOLOM 1: rail navigasi kiri (logo AX di Instance, back di tab lain, About di bawah) ──
             Column(
@@ -488,6 +500,13 @@ private fun AxelAppRoot(app: AxelApplication) {
                     }
                 }
             }
+            }
+
+            // Bar progres unduhan Minecraft di bagian paling bawah layar.
+            val dl = downloadState
+            if (dl != null && (dl.running || !downloadBarDismissed)) {
+                DownloadBottomBar(state = dl, onDismiss = { downloadBarDismissed = true })
+            }
         }
 
         if (showLoginDialog) {
@@ -513,6 +532,78 @@ private fun AxelAppRoot(app: AxelApplication) {
                     showLoginDialog = false
                 },
             )
+        }
+    }
+}
+
+/**
+ * Bar progres unduhan latar belakang di bawah layar: tampil di semua tab
+ * selama unduhan berjalan, lalu tetap terlihat (selesai/gagal/batal) sampai
+ * ditutup pengguna.
+ */
+@Composable
+private fun DownloadBottomBar(state: DownloadState, onDismiss: () -> Unit) {
+    val title = when {
+        state.done -> "Minecraft " + state.request.versionId + " selesai diunduh"
+        state.error != null -> "Unduhan gagal"
+        state.cancelled -> "Unduhan dibatalkan"
+        else -> state.phase.ifBlank { "Mengunduh Minecraft " + state.request.versionId + "…" }
+    }
+    val detail = when {
+        state.error != null -> state.error
+        state.cancelled -> "File sementara (.part) dipertahankan — bisa dilanjutkan."
+        state.done -> "Instance terpasang dan siap dimainkan."
+        else -> null
+    }
+    Surface(
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        tonalElevation = 2.dp,
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (state.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                )
+                if (detail != null) {
+                    Text(
+                        detail,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (state.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
+                if (state.running) {
+                    Spacer(Modifier.height(3.dp))
+                    if (state.progress >= 0f) {
+                        LinearProgressIndicator(progress = { state.progress.coerceIn(0f, 1f) }, Modifier.fillMaxWidth())
+                    } else {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                    }
+                }
+            }
+            if (state.running && state.progress >= 0f) {
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    (state.progress.coerceIn(0f, 1f) * 100).toInt().toString() + "%",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            if (state.running) {
+                OutlinedButton(onClick = { InstanceDownloader.cancel() }) { Text("Batalkan") }
+            } else {
+                TextButton(onClick = onDismiss) { Text("Tutup") }
+            }
         }
     }
 }

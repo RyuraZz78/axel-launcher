@@ -14,6 +14,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.axel.launcher.core.memory.MemoryGuard
+import com.axel.launcher.feature.account.MicrosoftAccount
+import com.axel.launcher.feature.account.MicrosoftAuth
 import com.axel.launcher.feature.instance.Instance
 import com.axel.launcher.feature.minecraft.MojangClient
 import com.axel.launcher.feature.settings.GameSettings
@@ -43,6 +45,10 @@ fun GameLaunchPanel(
     deviceMemory: MemoryGuard.DeviceMemory? = null,
     gameDirFor: ((String) -> File)? = null,
     username: String = "Steve",
+    /** Akun Microsoft yang login (null = akun offline biasa). */
+    msAccount: MicrosoftAccount? = null,
+    /** Dipanggil bila token akun diperbarui (refresh) agar root menyimpannya. */
+    onAccountUpdated: ((MicrosoftAccount) -> Unit)? = null,
     controlTheme: OverlayTheme = OverlayTheme.Minimal,
     controlFeatures: Set<OverlayFeature> = OverlayFeature.entries.toSet(),
     autoPlay: Boolean = false,
@@ -70,6 +76,9 @@ fun GameLaunchPanel(
     var bridgeProgress by remember { mutableStateOf<Float?>(null) } // unduh APK Pojav otomatis
     var autoPreparing by remember { mutableStateOf(false) } // pemasangan otomatis berjalan
     var autoPrepareTried by remember(instance?.id) { mutableStateOf(false) }
+    // Akun Microsoft: token di-refresh otomatis sebelum game dimulai bila kedaluwarsa.
+    var freshAccount by remember { mutableStateOf<MicrosoftAccount?>(null) }
+    var refreshedFrom by remember { mutableStateOf<String?>(null) }
 
     val installer = runtimeManager.installer
 
@@ -248,7 +257,31 @@ fun GameLaunchPanel(
         }
     }
 
-    if (showGame && instance != null && status?.jvmUsed != true) {
+    val resolvedAccount: MicrosoftAccount? = if (msAccount == null) null else
+        freshAccount?.takeIf { refreshedFrom == msAccount.accessToken }
+            ?: msAccount.takeIf { !it.isExpired }
+    val accountPending = showGame && msAccount != null && resolvedAccount == null
+
+    // Sesi Microsoft kedaluwarsa (token MC ±24 jam): perbarui dulu sebelum meluncur.
+    LaunchedEffect(showGame, msAccount?.accessToken, msAccount?.expiresAt) {
+        val acct = msAccount
+        if (!showGame || acct == null || !acct.isExpired) return@LaunchedEffect
+        val result = runCatching { MicrosoftAuth.refresh(acct) }
+        val updated = result.getOrNull()
+        if (updated != null) {
+            freshAccount = updated
+            refreshedFrom = acct.accessToken
+            onAccountUpdated?.invoke(updated)
+        } else {
+            val err = result.exceptionOrNull()
+            if (err !is kotlinx.coroutines.CancellationException) {
+                message = "Gagal memperbarui sesi akun Microsoft: ${err?.message ?: "coba lagi"}"
+                showGame = false
+            }
+        }
+    }
+
+    if (showGame && instance != null && status?.jvmUsed != true && !accountPending) {
         val gameDir = gameDirFor?.invoke(instance.id) ?: withContextFile(instance, mojangRoot)
         val validation = LaunchProfileBuilder.build(instance, gameDir, deviceMemory ?: dummyMemory())
         val profile = validation.profile
@@ -258,12 +291,16 @@ fun GameLaunchPanel(
             // resolusi jendela game, dan renderer grafis.
             GameSettings.applyFpsLimit(gameDir, launchSettings.fpsLimit)
             val spec = runtimeManager.buildLaunchSpec(
-                profile, gameDir, instance.minecraftVersion, assetsDir, username,
+                profile, gameDir, instance.minecraftVersion, assetsDir,
+                username = resolvedAccount?.username ?: username,
                 windowWidth = launchSettings.windowWidth.coerceIn(320, 3840),
                 windowHeight = launchSettings.windowHeight.coerceIn(240, 2160),
                 loaderProfile = rememberLoaderProfile(instance, gameDir),
                 extraJvmArgs = instance.extraJvmArgs,
                 renderer = launchSettings.renderer,
+                accessToken = resolvedAccount?.accessToken ?: "0",
+                uuid = resolvedAccount?.uuid ?: "00000000-0000-0000-0000-000000000000",
+                userType = if (resolvedAccount != null) "msa" else "legacy",
             )
             val startGame = onStartGame
             if (startGame != null) {
@@ -343,7 +380,13 @@ fun GameLaunchPanel(
                 Text("Instance: ${instance.name} · MC ${instance.minecraftVersion} · ${instance.loader} · ${instance.allocatedRamMb} MB")
                 Spacer(Modifier.height(8.dp))
                 val st = status
-                if (checking || st == null) {
+                if (accountPending) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Memperbarui sesi akun Microsoft…")
+                    }
+                } else if (checking || st == null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))

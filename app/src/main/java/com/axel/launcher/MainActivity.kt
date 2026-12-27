@@ -42,6 +42,10 @@ import com.axel.launcher.core.theme.DynamicColorExtractor
 import com.axel.launcher.core.theme.ExtractedPalette
 import com.axel.launcher.feature.about.AboutPanel
 import com.axel.launcher.feature.account.AccountSkinLoader
+import com.axel.launcher.feature.account.MicrosoftAccount
+import com.axel.launcher.feature.account.MicrosoftAccountStore
+import com.axel.launcher.feature.account.MicrosoftAuth
+import com.axel.launcher.feature.account.MicrosoftLoginDialog
 import com.axel.launcher.feature.background.BackgroundSource
 import com.axel.launcher.feature.background.DynamicBackground
 import com.axel.launcher.feature.instance.InstanceViewModel
@@ -153,6 +157,18 @@ private fun AxelAppRoot(app: AxelApplication) {
     val playerPrefs = remember { context.getSharedPreferences("axel_player", Context.MODE_PRIVATE) }
     var playerName by remember { mutableStateOf(playerPrefs.getString("name", "Steve") ?: "Steve") }
     var showLoginDialog by remember { mutableStateOf(false) }
+    // Akun Microsoft (online) — bila null, launcher memakai akun offline playerName.
+    var msAccount by remember { mutableStateOf(MicrosoftAccountStore.load(context)) }
+    LaunchedEffect(Unit) {
+        val acct = msAccount ?: return@LaunchedEffect
+        if (acct.isExpired) {
+            runCatching { MicrosoftAuth.refresh(acct) }.onSuccess {
+                msAccount = it
+                MicrosoftAccountStore.save(context, it)
+            }
+        }
+    }
+    val displayName = msAccount?.username ?: playerName
 
     // Kontrol sentuh & pengaturan peluncuran: state global agar perubahan di
     // Setting langsung dipakai saat game dimulai (resolusi, FPS, renderer, overlay).
@@ -298,7 +314,7 @@ private fun AxelAppRoot(app: AxelApplication) {
                     onClick = { showLoginDialog = true },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
-                ) { Text("👤 Login · $playerName") }
+                ) { Text("👤 Login · $displayName") }
 
                 Spacer(Modifier.height(12.dp))
 
@@ -314,11 +330,14 @@ private fun AxelAppRoot(app: AxelApplication) {
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
-                        PlayerSkin(playerName)
+                        PlayerSkin(displayName)
                         Spacer(Modifier.height(10.dp))
-                        Text(playerName, style = MaterialTheme.typography.titleMedium)
-                        Text("Akun offline", style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(displayName, style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            if (msAccount != null) "Akun Microsoft" else "Akun offline",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                         Spacer(Modifier.height(8.dp))
                         Text("${state.instances.size} instance", style = MaterialTheme.typography.bodySmall)
                         Text(
@@ -392,7 +411,12 @@ private fun AxelAppRoot(app: AxelApplication) {
                                         onGoDownload = { launchInstanceId = null; tab = MainTab.INSTANCE },
                                         deviceMemory = app.deviceMemory,
                                         gameDirFor = { id -> app.instanceRepository.gameDir(id) },
-                                        username = playerName,
+                                        username = displayName,
+                                        msAccount = msAccount,
+                                        onAccountUpdated = { updated ->
+                                            msAccount = updated
+                                            MicrosoftAccountStore.save(context, updated)
+                                        },
                                         controlTheme = overlayTheme,
                                         controlFeatures = overlayFeatures,
                                         autoPlay = autoPlayInstanceId == launchInst.id,
@@ -444,6 +468,11 @@ private fun AxelAppRoot(app: AxelApplication) {
                             )
                             MainTab.SETTINGS -> SettingsPanel(
                                 playerName = playerName,
+                                msAccount = msAccount,
+                                onLogoutMicrosoft = {
+                                    msAccount = null
+                                    MicrosoftAccountStore.clear(context)
+                                },
                                 hasBackground = bgSource != null,
                                 onPickBackground = { pickBackground.launch(arrayOf("image/*", "video/*")) },
                                 onClearBackground = { app.backgroundSettings.updateSource(null) },
@@ -462,29 +491,27 @@ private fun AxelAppRoot(app: AxelApplication) {
         }
 
         if (showLoginDialog) {
-            var draft by remember { mutableStateOf(playerName) }
-            AlertDialog(
-                onDismissRequest = { showLoginDialog = false },
-                title = { Text("Login (Offline)") },
-                text = {
-                    Column {
-                        Text("Nama dipakai sebagai nama player & avatar.")
-                        Spacer(Modifier.height(10.dp))
-                        OutlinedTextField(
-                            value = draft, onValueChange = { draft = it.take(24) },
-                            label = { Text("Nama player") }, singleLine = true,
-                        )
-                    }
+            MicrosoftLoginDialog(
+                msAccount = msAccount,
+                playerName = playerName,
+                onDismiss = { showLoginDialog = false },
+                onMicrosoftAccount = { acct ->
+                    msAccount = acct
+                    MicrosoftAccountStore.save(context, acct)
+                    showLoginDialog = false
                 },
-                confirmButton = {
-                    Button(onClick = {
-                        val finalName = draft.ifBlank { "Steve" }
-                        playerName = finalName
-                        playerPrefs.edit().putString("name", finalName).apply()
-                        showLoginDialog = false
-                    }) { Text("Masuk") }
+                onOfflineName = { name ->
+                    playerName = name
+                    playerPrefs.edit().putString("name", name).apply()
+                    msAccount = null
+                    MicrosoftAccountStore.clear(context)
+                    showLoginDialog = false
                 },
-                dismissButton = { TextButton(onClick = { showLoginDialog = false }) { Text("Batal") } },
+                onLogoutMicrosoft = {
+                    msAccount = null
+                    MicrosoftAccountStore.clear(context)
+                    showLoginDialog = false
+                },
             )
         }
     }
@@ -1098,6 +1125,8 @@ private fun MusicPanel(controller: MusicPlayerController) {
 @Composable
 private fun SettingsPanel(
     playerName: String,
+    msAccount: MicrosoftAccount?,
+    onLogoutMicrosoft: () -> Unit,
     hasBackground: Boolean,
     onPickBackground: () -> Unit,
     onClearBackground: () -> Unit,
@@ -1119,10 +1148,15 @@ private fun SettingsPanel(
             Column(Modifier.padding(14.dp)) {
                 Text("⚙ Setting", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(6.dp))
-                Text("Player: $playerName (offline)", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    "Player: " + (msAccount?.username ?: playerName) +
+                        if (msAccount != null) " (Microsoft)" else " (offline)",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = onLogin) { Text("👤 Login / Ganti Nama") }
+                    Button(onClick = onLogin) { Text("👤 Akun / Login") }
+                    if (msAccount != null) OutlinedButton(onClick = onLogoutMicrosoft) { Text("Keluar Microsoft") }
                     OutlinedButton(onClick = onPickBackground) { Text("🖼 Ganti Background") }
                     if (hasBackground) OutlinedButton(onClick = onClearBackground) { Text("Hapus Background") }
                 }

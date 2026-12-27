@@ -11,15 +11,17 @@ versi, atau keputusan teknis penting.**
   Kotlin + Jetpack Compose. Gaya PojavLauncher, tanpa root, semua perubahan bisa
   dibalik (tidak mengubah file sistem).
 - **Target pengguna**: HP Android 10+ (minSdk 26, targetSdk 28, compileSdk 35).
-- **Versi saat ini**: `0.9.33` (versionCode 44) — lihat `app/build.gradle.kts`.
+- **Versi saat ini**: `0.9.34` (versionCode 45) — lihat `app/build.gradle.kts`.
 - **Fitur utama**: Instance Manager (wizard popup), unduh Minecraft resmi dari
   Mojang (client, assets, libraries, natives), Modrinth (mod & modpack), loader
   resmi Fabric/Quilt/Forge/NeoForge, background dinamis + palet warna, pemutar
   musik bersumber WAJIB YouTube Music (Media3 ExoPlayer + NewPipeExtractor,
   pencarian MUSIC_SONGS + resolve stream audio, playlist tersimpan), overlay kontrol
   sentuh ala Bedrock yang bisa dikustomisasi (geser posisi + tambah/hapus
-  tombol), Setting global (resolusi game, batas FPS, renderer), tab About, dan
-  peluncuran game memakai **metode PojavLauncher asli** (JRE17/JRE21
+  tombol), Setting global (resolusi game, batas FPS, renderer), tab About, login
+  akun Microsoft online (device code + Xbox Live/XSTS + profil Minecraft; token
+  `msa` dipakai saat meluncur), dan peluncuran game memakai **metode
+  PojavLauncher asli** (JRE17/JRE21
   OpenJDK-Android + bridge dari APK Pojav). **Sistem AOE sudah DIHAPUS total.**
 - **Status jujur**: kode v0.9.0 belum pernah dikompilasi/diuji di perangkat oleh
   agen pembuatnya (tidak ada Gradle/NDK di lingkungan agen). Kompilasi terjadi di
@@ -62,6 +64,10 @@ app/src/main/java/com/axel/launcher/
   core/theme/*                       AxelTheme, BackgroundPalette, DynamicColorExtractor
   feature/about/AboutPanel.kt        tab About (pengganti Dashboard)
   feature/settings/GameSettings.kt   LaunchSettings: resolusi, batas FPS, renderer
+  feature/account/MicrosoftAuth.kt   login Microsoft device code (login.live.com
+                                     MBI_SSL), Xbox Live/XSTS, login_with_xbox, profil,
+                                     refresh, MicrosoftAccountStore (prefs axel_ms_account)
+  feature/account/MicrosoftLoginDialog.kt  dialog akun: login Microsoft, offline, logout
   feature/background/*               DynamicBackground, BackgroundSettings
   feature/instance/*                 InstanceModels, InstanceRepository (JSON per instance),
                                      InstanceViewModel
@@ -127,7 +133,9 @@ Lokasi data runtime: `filesDir/runtime/` (`jre17/`, `lwjgl-bridge/`,
      `-Dglfwstub.windowWidth/Height/initEgl=false`, `-Djna.boot.library.path`,
      `-Dlog4j2.formatMsgNoLookups=true`, `-XX:ActiveProcessorCount`, dst).
    - argumen game: `--username --version --gameDir --assetsDir --assetIndex --uuid
-     --accessToken 0 --userType legacy --versionType release`.
+     --accessToken --userType --versionType release`. Parameter opsional `accessToken`/
+     `uuid`/`userType` (default offline: uuid nol, `0`, `legacy`); akun Microsoft
+     memakai token MC asli, UUID profil, dan `msa`.
    - env `AXEL_*` (kontrak dengan C++): `AXEL_RUNTIME_ROOT`, `AXEL_JVM_HOME`,
      `AXEL_LIB_DIR`, `AXEL_CLASSPATH`, `AXEL_MAIN_CLASS`, `AXEL_GAME_ARGS`
      (baris dipisah `\n`), `AXEL_GAME_DIR`, `AXEL_WINDOW_WIDTH/HEIGHT`,
@@ -245,7 +253,20 @@ Lokasi data runtime: `filesDir/runtime/` (`jre17/`, `lwjgl-bridge/`,
   diambil dari `LaunchSettings` (prefs `axel_settings`).
 - AOE dihapus: tidak ada lagi `core/optimal`, `feature/dashboard`, tombol
   "Optimalkan", thermal/performance monitor, atau log `aoe-optimization.log`.
-- Login online (Microsoft) belum ada — akun offline (`accessToken 0`).
+- Login Microsoft online sudah ada (`feature/account/MicrosoftAuth.kt` +
+  `MicrosoftLoginDialog.kt`): device code lewat `login.live.com/oauth20_connect.srf`
+  (scope `service::user.auth.xboxlive.com::MBI_SSL`) dengan client ID publik
+  `00000000402b5328` — endpoint `login.microsoftonline.com/consumers` menolak ID ini
+  (AADSTS700016). Polling `oauth20_token.srf` (grant_type
+  `urn:ietf:params:oauth:grant-type:device_code`), refresh token otomatis,
+  Xbox Live (`RpsTicket` coba `t=` lalu `d=`), XSTS (XErr 2148916233/2148916238/
+  2148916235/2148916227 diterjemahkan), `login_with_xbox`, profil
+  `GET /minecraft/profile` (404 = tidak punya MC Java). Token disimpan di prefs
+  `axel_ms_account`; `GameLaunchPanel` me-refresh token kedaluwarsa sebelum
+  meluncur dan meneruskan `accessToken`/`uuid`/`userType=msa` ke
+  `buildLaunchSpec`. Akun offline (nama `playerName`, accessToken 0) tetap
+  tersedia. BELUM diuji end-to-end di perangkat — endpoint bisa berubah bila
+  Microsoft mengubah layanan.
 - `dummyMemory()` di `GameLaunchPanel` hanya fallback pratinjau bila
   `deviceMemory` tidak diberikan.
 - `lib/arm64-v8a` dll. TIDAK dibundel di APK Axel; JRE dan bridge diimpor saat
@@ -263,7 +284,8 @@ Lokasi data runtime: `filesDir/runtime/` (`jre17/`, `lwjgl-bridge/`,
 3. Dukungan JRE21 (unduh runtime kedua) untuk MC 1.20.5+ dan pemilihan otomatis
    berdasarkan `javaVersion.majorVersion`.
 4. Dukungan mod loader (Forge/Fabric/Quilt) di `buildLaunchSpec` & unduhan.
-5. Login Microsoft resmi (OAuth device code) untuk akun online.
+5. Uji end-to-end login Microsoft di HP (device code, Xbox Live/XSTS, token
+   `msa` diterima server saat join), lalu perbaiki bila ada pesan error Microsoft.
 6. Uji unit untuk `RuntimeManager` (rule linux, penyusunan argumen) dan
    `PojavRuntimeInstaller` (nama entry, pemilihan ABI).
 
@@ -337,6 +359,8 @@ Lokasi data runtime: `filesDir/runtime/` (`jre17/`, `lwjgl-bridge/`,
 - 0.9.21/32: bundel JRE17 juga — assets/pojav-runtime/jre17/ (universal.tar.xz + bin-arm64.tar.xz dari components/jre-new Pojav, Java 17.0.14). installBundledRuntime kini mengekstrak JRE17 ke runtime/jre17 DAN JRE21 ke runtime/jre21 (marker .bundled-pojav-v2), plus helper isJre17Installed; RuntimeManager memilih JRE17 untuk MC yang butuh ≤17 dan JRE21 untuk ≥21. Cek kurung stripper: seimbang.
 
 - 0.9.22/33: fix compile CI 0.9.21 — jre17Dir (tidak ada) diganti jreDir pada ekstraksi JRE17 bawaan.
+
+- 0.9.34/45: login akun Minecraft Microsoft — file baru `feature/account/MicrosoftAuth.kt` (device code login.live.com MBI_SSL + polling, refresh token, Xbox Live `t=`/`d=`, XSTS + terjemahan XErr, login_with_xbox, profil; MicrosoftAccountStore di prefs `axel_ms_account`) dan `MicrosoftLoginDialog.kt` (login Microsoft dengan kode + salin/buka browser/polling/batal, opsi offline, logout). `RuntimeManager.buildLaunchSpec` menerima parameter opsional `accessToken`/`uuid`/`userType` (default offline lama); `GameLaunchPanel` menerima `msAccount`/`onAccountUpdated`, me-refresh token kedaluwarsa sebelum meluncur, dan memakai username/UUID/token asli + `--userType msa`. MainActivity memuat akun dari prefs, refresh saat start bila kedaluwarsa, menampilkan nama akun Microsoft di sidebar/Setting/avatar, dan memakai `MicrosoftLoginDialog`. Cek statis kurung/string lolos; BELUM dikompilasi/diuji di perangkat.
 
 - 0.9.33/44: pembersihan teks UI — paragraf penjelasan panjang dihapus/dipendekkan di About, panel Mainkan (jvmUsed/mojangFilesComplete), GameScreen gagal, Music, Kontrol, Setting, login dialog, dan deskripsi renderer. Status/error penting tetap ada. Cek statis kurung; BELUM dikompilasi/diuji.
 

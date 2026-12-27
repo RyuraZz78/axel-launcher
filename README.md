@@ -229,6 +229,12 @@ Ini bagian terpenting — jangan lewati sebelum menulis kode launch.
 ## 0.9.28 — Fix import MojangClient di panel Mainkan
 - Menambahkan import `MojangClient` yang hilang di `GameLaunchPanel.kt` (penyebab gagal kompilasi CI 0.9.27). Audit statis internal: import, tanda tangan fungsi, simbol JNI, dan keseimbangan kurung semua diverifikasi.
 
+## 0.9.34 — Login akun Minecraft Microsoft (online)
+- Tombol **👤 Login** sekarang membuka dialog akun: **Login dengan Microsoft** menampilkan kode 8 karakter + tombol salin/buka browser, lalu otomatis menunggu hingga login selesai di halaman Microsoft. Alur: device code Live Connect (`login.live.com`, client ID publik launcher `00000000402b5328`) → token MSA + refresh token → Xbox Live → XSTS → `login_with_xbox` → profil Minecraft. Galat diterjemahkan ke bahasa Indonesia (tidak punya Minecraft Java, belum punya akun Xbox, akun anak, wilayah, banned, kode kedaluwarsa, dll.).
+- Token disimpan lokal di prefs `axel_ms_account` dan di-refresh otomatis saat aplikasi dibuka atau sebelum game dimulai; peluncuran memakai username, UUID, token asli, dan `--userType msa`. Bila belum login Microsoft, akun offline lama tetap dipakai (accessToken 0).
+- Sidebar, avatar, dan Setting menampilkan nama akun Microsoft; ada tombol **Keluar dari Microsoft** dan opsi “Pakai akun offline”. File baru: `feature/account/MicrosoftAuth.kt`, `feature/account/MicrosoftLoginDialog.kt`.
+- Catatan jujur: belum dikompilasi/diuji di perangkat; integrasi ini tidak resmi dan bisa berhenti bila Microsoft mengubah layanannya.
+
 ## 0.9.33 — Pembersihan teks UI
 - Teks penjelasan panjang yang tidak perlu dipangkas di About, panel Mainkan, layar gagal GameScreen, Music, Kontrol, Setting, dan dialog login. Pesan status/error penting tetap dipertahankan.
 

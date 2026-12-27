@@ -205,6 +205,10 @@ class RuntimeManager(
         loaderProfile: LoaderProfile? = null,
         extraJvmArgs: String = "",
         renderer: String = "opengles3",
+        // Kredensial akun online (Microsoft). Default = akun offline lama.
+        accessToken: String = "0",
+        uuid: String = "00000000-0000-0000-0000-000000000000",
+        userType: String = "legacy",
     ): JvmLaunchSpec {
         val versionDir = File(minecraftRoot, versionId)
         val clientJar = File(versionDir, "$versionId.jar")
@@ -434,9 +438,9 @@ class RuntimeManager(
             "--gameDir", gameDir.absolutePath,
             "--assetsDir", assetsDir.absolutePath,
             "--assetIndex", assetIndexId,
-            "--uuid", "00000000-0000-0000-0000-000000000000",
-            "--accessToken", "0",
-            "--userType", "legacy",
+            "--uuid", uuid.ifBlank { "00000000-0000-0000-0000-000000000000" },
+            "--accessToken", accessToken.ifBlank { "0" },
+            "--userType", userType.ifBlank { "legacy" },
             "--versionType", "release",
         ) + (loaderProfile?.takeIf { it.minecraftVersion == versionId }?.gameArgs ?: emptyList())
 

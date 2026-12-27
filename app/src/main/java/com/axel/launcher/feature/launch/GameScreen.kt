@@ -1,6 +1,6 @@
 package com.axel.launcher.feature.launch
 
-import android.graphics.ColorDrawable
+import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.view.SurfaceHolder
 import android.view.SurfaceView

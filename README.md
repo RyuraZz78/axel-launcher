@@ -229,6 +229,9 @@ Ini bagian terpenting — jangan lewati sebelum menulis kode launch.
 ## 0.9.28 — Fix import MojangClient di panel Mainkan
 - Menambahkan import `MojangClient` yang hilang di `GameLaunchPanel.kt` (penyebab gagal kompilasi CI 0.9.27). Audit statis internal: import, tanda tangan fungsi, simbol JNI, dan keseimbangan kurung semua diverifikasi.
 
+## 0.9.33 — Pembersihan teks UI
+- Teks penjelasan panjang yang tidak perlu dipangkas di About, panel Mainkan, layar gagal GameScreen, Music, Kontrol, Setting, dan dialog login. Pesan status/error penting tetap dipertahankan.
+
 ## 0.9.32 — Fix import ColorDrawable
 - Import `ColorDrawable` dibetulkan ke `android.graphics.drawable.ColorDrawable` (penyebab gagal kompilasi CI 0.9.31).
 

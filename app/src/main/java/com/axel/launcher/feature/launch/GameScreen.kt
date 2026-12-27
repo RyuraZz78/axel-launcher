@@ -234,9 +234,7 @@ private fun GameScreenBody(
                     if (!finished) {
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            "Urutan pemasangan: tab Instance (…) buat instance — unduh file versi lengkapnya (disarankan 1.20.4) → " +
-                                "tekan PLAY pada instance (panel Mainkan memasang runtime otomatis) → ▶ Mainkan. " +
-                                "Detail teknis ada di logcat dengan tag AxelBridge / AxelJvm.",
+                            "Buka tab Instance, pilih instance, lalu tekan ▶ Mainkan.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

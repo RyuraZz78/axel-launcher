@@ -38,15 +38,6 @@ fun AboutPanel(
                 Text("Versi " + versionName, style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.height(8.dp))
-                Text(
-                    "Launcher Minecraft Java Edition untuk Android (landscape, tanpa root). " +
-                        "Membuat instance terisolasi, mengunduh Minecraft resmi dari Mojang, " +
-                        "memasang loader Fabric/Quilt/Forge/NeoForge, dan menjalankan game " +
-                        "dengan mesin peluncur Axel + bridge grafis Pojav.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Spacer(Modifier.height(10.dp))
                 AboutLine("Instance", instanceCount.toString() + " terpasang")
                 AboutLine("Total main", (totalPlaytimeSeconds / 3600).toString() + " jam")
                 AboutLine("RAM perangkat", deviceMemoryTotalMb.toString() + " MB")
@@ -55,23 +46,15 @@ fun AboutPanel(
                     fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                 Spacer(Modifier.height(4.dp))
                 val credits = listOf(
-                    "Mojang piston-meta (client, assets, libraries resmi)",
-                    "Fabric / Quilt / Forge / NeoForge (metadata resmi)",
-                    "Modrinth API v2 (mod & modpack)",
-                    "PojavLauncherTeam: bridge native (libpojavexec, GL4ES, LWJGL) dan OpenJDK-Android JRE17/JRE21",
-                    "Media3 ExoPlayer untuk pemutar musik lokal",
+                    "Mojang",
+                    "Fabric / Quilt / Forge / NeoForge",
+                    "Modrinth API v2",
+                    "PojavLauncherTeam",
+                    "Media3 ExoPlayer",
                     "github.com/RyuraZz78/axel-launcher",
                 )
                 Text(
                     credits.joinToString("\n") { "• " + it },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    "Catatan jujur: akun masih offline, runtime bawaan hanya arm64-v8a, " +
-                        "dan belum semua perangkat/versi Minecraft dijamin berjalan. " +
-                        "Log teknis peluncuran ada di logcat tag AxelBridge / AxelJvm.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

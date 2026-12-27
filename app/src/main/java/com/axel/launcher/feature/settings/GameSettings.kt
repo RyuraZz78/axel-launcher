@@ -34,15 +34,15 @@ object GameSettings {
     val renderers: List<RendererOption> = listOf(
         RendererOption(
             "opengles3", "OpenGL ES 3 (GL4ES)",
-            "Renderer default. Kompatibilitas paling luas untuk Minecraft Java di Android.",
+            "Default. Kompatibilitas paling luas."
         ),
         RendererOption(
             "opengles2", "OpenGL ES 2 (GL4ES)",
-            "Lebih ringan untuk GPU lama; fitur grafis modern terbatas.",
+            "Lebih ringan untuk GPU lama."
         ),
         RendererOption(
             "vulkan", "Vulkan / Zink (eksperimental)",
-            "Butuh driver Vulkan perangkat dan library Zink yang belum dibundel - bisa gagal di banyak HP.",
+            "Eksperimental — bisa gagal di banyak HP."
             experimental = true,
         ),
     )

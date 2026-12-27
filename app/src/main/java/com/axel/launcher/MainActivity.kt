@@ -317,7 +317,7 @@ private fun AxelAppRoot(app: AxelApplication) {
                         PlayerSkin(playerName)
                         Spacer(Modifier.height(10.dp))
                         Text(playerName, style = MaterialTheme.typography.titleMedium)
-                        Text("Offline Account · skin akun", style = MaterialTheme.typography.bodySmall,
+                        Text("Akun offline", style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(Modifier.height(8.dp))
                         Text("${state.instances.size} instance", style = MaterialTheme.typography.bodySmall)
@@ -468,7 +468,7 @@ private fun AxelAppRoot(app: AxelApplication) {
                 title = { Text("Login (Offline)") },
                 text = {
                     Column {
-                        Text("Nama ini dipakai sebagai nama player & avatar. Skin diambil otomatis dari skin publik akun Minecraft dengan nama ini (butuh internet); bila tidak ditemukan atau belum login, avatar memakai skin Steve.")
+                        Text("Nama dipakai sebagai nama player & avatar.")
                         Spacer(Modifier.height(10.dp))
                         OutlinedTextField(
                             value = draft, onValueChange = { draft = it.take(24) },
@@ -914,9 +914,7 @@ private fun MusicPanel(controller: MusicPlayerController) {
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "Sumber wajib YouTube Music (music.youtube.com) lewat NewPipeExtractor — integrasi tidak " +
-                        "resmi, butuh internet, dan bisa berhenti kapan saja bila server YouTube berubah. " +
-                        "Lagu Premium/login/usia/wilayah tidak bisa diputar tanpa akun. Playlist & volume tersimpan otomatis.",
+                    "YouTube Music (tidak resmi) · butuh internet · lagu Premium/usia/wilayah tidak bisa diputar.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1140,7 +1138,7 @@ private fun SettingsPanel(
                 Text("Resolusi Game", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    "Ukuran jendela render game. Aktif: ${launchSettings.windowWidth}×${launchSettings.windowHeight} px",
+                    "Aktif: ${launchSettings.windowWidth}×${launchSettings.windowHeight} px",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1184,8 +1182,7 @@ private fun SettingsPanel(
                 Text("Batas FPS", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    "Ditulis ke maxFps di options.txt instance saat game dimulai (260 = tak terbatas). " +
-                        "Aktif: ${GameSettings.fpsLabel(launchSettings.fpsLimit)}",
+                    "Aktif: ${GameSettings.fpsLabel(launchSettings.fpsLimit)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

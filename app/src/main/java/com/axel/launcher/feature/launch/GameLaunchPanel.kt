@@ -374,19 +374,12 @@ fun GameLaunchPanel(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                "Bila game gagal dimulai pada sesi ini, logcat tag AxelBridge/AxelJvm dan " +
-                                    "files/logs/axel-jvm.log di folder game berisi penyebabnya.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
                             Spacer(Modifier.height(8.dp))
                             OutlinedButton(onClick = { refresh() }) { Text("↻ Periksa ulang") }
                         }
                         st.playable -> {
                             Text(
-                                "✓ Semua siap (file Mojang lengkap + JVM Android + bridge LWJGL + JNI termuat). Profil JVM: -Xmx${instance.allocatedRamMb}M.",
+                                "✓ Siap dimainkan (RAM ${instance.allocatedRamMb} MB)",
                                 color = MaterialTheme.colorScheme.primary,
                             )
                             Spacer(Modifier.height(8.dp))
@@ -402,15 +395,6 @@ fun GameLaunchPanel(
                                 Text("• $m", style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.error)
                             }
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                "Metode Pojav (terbukti): JRE17 OpenJDK-Android resmi PojavLauncherTeam diunduh " +
-                                    "langsung dari GitHub release-nya, lalu bridge Pojav (libpojavexec.so, gl4es, LWJGL " +
-                                    "Pojav, lwjgl-glfw-classes.jar) diimpor dari APK PojavLauncher resmi. " +
-                                    "Disarankan MC 1.20.4 atau lebih lama (JRE17). Status di atas apa adanya.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
                             Spacer(Modifier.height(8.dp))
                             if (bridgeProgress != null) {
                                 val bp = bridgeProgress!!
@@ -468,24 +452,6 @@ fun GameLaunchPanel(
                                 ) { Text("Impor LWJGL (.zip)") }
                                 OutlinedButton(onClick = { showGame = true }) { Text("Coba Layar Game") }
                             }
-                            Text(
-                                "APK Pojav diambil dari rilis resmi github.com/PojavLauncherTeam/PojavLauncher/releases " +
-                                    "(file .apk). Axel mengekstrak lib/<abi>/ milik perangkat ini + lwjgl-glfw-classes.jar; " +
-                                    "APK-nya sendiri tidak dipasang.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                "File JRE yang diunduh otomatis: ${installer?.jreFileName() ?: "—"} " +
-                                    "(PojavLauncherTeam/android-openjdk-build-multiarch, release jre17-ec28559).",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                "“Coba Layar Game” membuka Surface + kontrol sentuh; bridge akan melaporkan apa yang belum terpasang secara jujur.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
                         }
                         else -> {
                             Text(

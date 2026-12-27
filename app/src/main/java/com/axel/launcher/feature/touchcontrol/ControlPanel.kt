@@ -48,9 +48,7 @@ fun ControlPanel(
             fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
         Spacer(Modifier.height(4.dp))
         Text(
-            "Cara termudah: buka editor layar penuh lalu geser tombol langsung di ukuran layar asli. " +
-                "Pratinjau kecil di bawah juga bisa digeser, tetapi lebih sempit. Tambah/hapus tombol lewat chip. " +
-                "Posisi & ukuran tersimpan otomatis dan dipakai saat bermain.",
+            "Geser tombol untuk memindahkan posisi. Perubahan tersimpan otomatis.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -138,7 +136,7 @@ fun ControlPanel(
 
         Spacer(Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Pratinjau — geser tombol untuk memindahkan", style = MaterialTheme.typography.labelLarge,
+            Text("Pratinjau", style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
             OutlinedButton(onClick = {
                 onThemeChanged(theme.copy(layouts = OverlayTheme.defaultLayout()))
@@ -277,8 +275,7 @@ private fun ControlFullscreenEditor(
                     }
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Geser tombol untuk memindahkan posisinya di layar penuh. Tombol yang terakhir digeser " +
-                            "akan tersorot — atur ukurannya lewat slider di kanan. Semua perubahan langsung tersimpan.",
+                        "Geser tombol untuk memindah posisi. Tombol terpilih bisa diatur ukurannya.",
                         color = Color.White.copy(alpha = 0.8f),
                         style = MaterialTheme.typography.labelSmall,
                     )

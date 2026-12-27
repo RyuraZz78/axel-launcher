@@ -15,6 +15,7 @@ import kotlinx.serialization.json.Json
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 
 /**
@@ -40,6 +41,8 @@ data class RuntimeStatus(
     val androidJvmPresent: Boolean,
     val lwjglBridgePresent: Boolean,
     val bridgeLibraryLoaded: Boolean = false,
+    /** JVM Minecraft sudah pernah dibuat di proses ini; tidak bisa dibuat ulang tanpa force stop. */
+    val jvmUsed: Boolean = false,
 ) {
     /** Semua file Mojang lengkap? (bukan berarti bisa jalan — lihat blok di bawah) */
     val mojangFilesComplete: Boolean
@@ -47,11 +50,13 @@ data class RuntimeStatus(
 
     /** Benar-benar bisa dijalankan di Android? Butuh JVM Android + bridge LWJGL + lib jembatan termuat. */
     val playable: Boolean
-        get() = mojangFilesComplete && androidJvmPresent && lwjglBridgePresent && bridgeLibraryLoaded
+        get() = mojangFilesComplete && androidJvmPresent && lwjglBridgePresent &&
+            bridgeLibraryLoaded && !jvmUsed
 
     /** Daftar kekurangan yang masih menghalangi — untuk ditampilkan apa adanya. */
     fun missing(): List<String> = buildList {
-        if (!clientJarOk) add("client.jar resmi")
+        if (jvmUsed) add("sesi JVM sudah terpakai di proses ini — tutup paksa (force stop) aplikasi Axel lalu buka lagi")
+        if (!clientJarOk) add("client.jar resmi (berisi kelas utama)")
         if (!versionJsonOk) add("version.json resmi")
         if (!assetsOk) add("assets (objects) Mojang")
         if (!librariesOk) add("libraries Mojang")
@@ -98,12 +103,20 @@ class RuntimeManager(
         // Bridge yang dianggap siap untuk benar-benar bermain adalah bridge Pojav
         // lengkap (libpojavexec.so + libgl4es_114.so + lwjgl-glfw-classes.jar).
         val pojavBridgeOk = pojavInstaller?.isPojavBridgeInstalled() == true
+        // client.jar harus benar-benar berisi kelas utama dari version.json —
+        // file > 0 byte hasil unduhan terputus/HTML error tidak cukup.
+        val expectedMain = runCatching {
+            Json { ignoreUnknownKeys = true }
+                .decodeFromString<MojangVersionDetail>(versionJson.readText())
+                .mainClass
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: "net.minecraft.client.main.Main"
+        val clientJarOk = jar.exists() && jar.length() > 0 && jarContainsClass(jar, expectedMain)
         // Muat libaxelbridge.so sekarang (aman & lazy) supaya status jujur: tanpa
         // ini bridgeLibraryLoaded selalu false dan tombol "▶ Mainkan" tidak pernah muncul.
         NativeBridge.ensureLoaded()
         RuntimeStatus(
             versionId = versionId,
-            clientJarOk = jar.exists() && jar.length() > 0,
+            clientJarOk = clientJarOk,
             versionJsonOk = versionJson.exists() && versionJson.length() > 0,
             assetsOk = assetsOk,
             librariesOk = librariesOk,
@@ -111,6 +124,7 @@ class RuntimeManager(
             androidJvmPresent = pojavJreOk || legacyJvmOk,
             lwjglBridgePresent = pojavBridgeOk,
             bridgeLibraryLoaded = NativeBridge.isLibraryLoaded,
+            jvmUsed = NativeBridge.isJvmUsed(),
         )
     }
 
@@ -214,9 +228,12 @@ class RuntimeManager(
                 .sortedWith(compareBy({ if (it.name == "lwjgl-glfw-classes.jar") 0 else 1 }, { it.absolutePath }))
                 .forEach { cp += it.absolutePath }
         }
-        // 2) client.jar resmi Minecraft.
-        if (clientJar.exists() && clientJar.length() > 0) cp += clientJar.absolutePath
-        else warnings += "client.jar tidak ditemukan untuk $versionId."
+        // 2) client.jar resmi Minecraft — hanya bila berisi kelas utama dari
+        //    version.json (classpath tanpa kelas utama = game gagal dimulai).
+        if (clientJar.exists() && clientJar.length() > 0) {
+            if (jarContainsClass(clientJar, mainClass)) cp += clientJar.absolutePath
+            else warnings += "client.jar untuk $versionId tidak berisi kelas utama $mainClass — unduh ulang file Minecraft."
+        } else warnings += "client.jar tidak ditemukan untuk $versionId."
 
         // 3) Library Mojang berlayout Maven, hanya yang lolos rule linux dan ada di disk.
         val libsRoot = File(minecraftRoot, "libraries")
@@ -224,6 +241,11 @@ class RuntimeManager(
             for (lib in detail.libraries) {
                 val parts = lib.name.split(":")
                 if (parts.size < 3) continue
+                // Entri ber-classifier (group:artifact:version:natives-linux) adalah
+                // jar natives untuk diekstrak ke natives-linux, BUKAN entri classpath.
+                // Tanpa ini, bukan hanya warning palsu muncul — jar utama yang tidak
+                // ada ikut dilaporkan hilang padahal memang tidak dipakai.
+                if (parts.size >= 4) continue
                 val (group, artifact, version) = parts
                 if (!linuxAllowed(lib.rules)) continue
                 val jar = File(libsRoot, "${group.replace('.', '/')}/$artifact/$version/$artifact-$version.jar")
@@ -469,4 +491,17 @@ class RuntimeManager(
         }
         return allowed
     }
+}
+
+/**
+ * Apakah [jarFile] adalah zip/jar valid yang berisi [mainClass] (nama biner
+ * seperti net.minecraft.client.main.Main). Dipakai untuk memastikan client.jar
+ * benar-benar jar Minecraft, bukan file kosong/rusak/HTML error.
+ */
+internal fun jarContainsClass(jarFile: File, mainClass: String): Boolean {
+    if (!jarFile.exists() || jarFile.length() <= 0L) return false
+    val entry = mainClass.trim().replace('.', '/') + ".class"
+    return runCatching {
+        ZipFile(jarFile).use { zip -> zip.getEntry(entry) != null }
+    }.getOrDefault(false)
 }

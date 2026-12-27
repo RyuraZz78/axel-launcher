@@ -20,8 +20,8 @@ android {
         // targetSdk >= 29. PojavLauncher memakai angka yang sama untuk alasan ini.
         // compileSdk tetap 35; APK ini di-sideload, bukan untuk Play Store.
         targetSdk = 28
-        versionCode = 39
-        versionName = "0.9.28"
+        versionCode = 40
+        versionName = "0.9.29"
         // Jembatan JNI (app/src/main/cpp): libaxelbridge.so dibangun dengan NDK.
         // OpenJDK-Android & bridge LWJGL tetap artefak terpisah yang dipasok ke
         // filesDir/runtime/ saat runtime — TIDAK dibundel di APK ini.
@@ -51,6 +51,8 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        // NewPipeExtractor memakai API Java 11+ (mis. List.of) — wajib desugaring.
+        isCoreLibraryDesugaringEnabled = true
     }
     kotlinOptions { jvmTarget = "17" }
 
@@ -77,4 +79,7 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.xz.java)
+    // Music Player: sumber wajib YouTube Music (pencarian + ekstraksi stream audio).
+    implementation(libs.newpipe.extractor)
+    coreLibraryDesugaring(libs.desugar.jdk.libs)
 }

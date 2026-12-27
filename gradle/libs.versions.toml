@@ -13,6 +13,8 @@ palette = "1.0.0"
 serialization = "1.7.3"
 coroutines = "1.9.0"
 xz = "1.9"
+newpipeExtractor = "v0.27.1"
+desugarJdkLibs = "2.1.5"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
@@ -35,6 +37,10 @@ kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serializa
 kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
 # Ekstrak runtime Pojav (.tar.xz: JRE17 OpenJDK-Android oleh PojavLauncherTeam)
 xz-java = { module = "org.tukaani:xz", version.ref = "xz" }
+# YouTube Music tanpa API resmi (GPLv3). v0.27.1 = Java 17 tanpa Kotlin 2.5.
+newpipe-extractor = { module = "com.github.TeamNewPipe:NewPipeExtractor", version.ref = "newpipeExtractor" }
+# Desugaring API Java 11+ (List.of dll.) yang dipakai NewPipeExtractor di Android.
+desugar-jdk-libs = { module = "com.android.tools:desugar_jdk_libs", version.ref = "desugarJdkLibs" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

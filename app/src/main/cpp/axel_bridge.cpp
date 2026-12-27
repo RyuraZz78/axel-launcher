@@ -602,16 +602,177 @@ static bool prepareLaunch(LaunchJob *job, JNIEnv *artEnv, bool minimalLibs, std:
     return true;
 }
 
+static std::string jstringToUtf8(JNIEnv *env, jstring s) {
+    if (!s) return "";
+    const char *c = env->GetStringUTFChars(s, nullptr);
+    std::string out = c ? c : "";
+    if (c) env->ReleaseStringUTFChars(s, c);
+    return out;
+}
+
+static jclass loadClassWith(JNIEnv *env, jobject loader, jmethodID loadClass,
+                            const char *binaryName) {
+    if (!loader || !loadClass) return nullptr;
+    jstring jname = env->NewStringUTF(binaryName);
+    if (!jname) { env->ExceptionClear(); return nullptr; }
+    jobject cls = env->CallObjectMethod(loader, loadClass, jname);
+    env->DeleteLocalRef(jname);
+    if (env->ExceptionCheck()) { env->ExceptionClear(); return nullptr; }
+    return (jclass) cls;
+}
+
+// URLClassLoader dari AXEL_CLASSPATH — cadangan bila class loader sistem JVM
+// tidak membaca -Djava.class.path (FindClass dari thread native bisa memakai
+// bootstrap loader dan tidak melihat kelas Minecraft).
+static jobject buildClasspathLoader(JNIEnv *env, const std::string &classpath, jobject parent) {
+    std::vector<std::string> entries;
+    size_t start = 0;
+    while (start <= classpath.size()) {
+        size_t pos = classpath.find(':', start);
+        std::string e = classpath.substr(start, pos == std::string::npos ? std::string::npos : pos - start);
+        if (!e.empty()) entries.push_back(e);
+        if (pos == std::string::npos) break;
+        start = pos + 1;
+    }
+    if (entries.empty()) return nullptr;
+    jclass fileCls = env->FindClass("java/io/File");
+    jclass uriCls = env->FindClass("java/net/URI");
+    jclass urlCls = env->FindClass("java/net/URL");
+    jclass loaderCls = env->FindClass("java/net/URLClassLoader");
+    if (!fileCls || !uriCls || !urlCls || !loaderCls) {
+        env->ExceptionClear();
+        return nullptr;
+    }
+    jmethodID fileCtor = env->GetMethodID(fileCls, "<init>", "(Ljava/lang/String;)V");
+    jmethodID toUri = env->GetMethodID(fileCls, "toURI", "()Ljava/net/URI;");
+    jmethodID toUrl = env->GetMethodID(uriCls, "toURL", "()Ljava/net/URL;");
+    jmethodID loaderCtor = env->GetMethodID(loaderCls, "<init>",
+                                            "([Ljava/net/URL;Ljava/lang/ClassLoader;)V");
+    if (!fileCtor || !toUri || !toUrl || !loaderCtor) {
+        env->ExceptionClear();
+        return nullptr;
+    }
+    jobjectArray urls = env->NewObjectArray((jsize) entries.size(), urlCls, nullptr);
+    if (!urls) { env->ExceptionClear(); return nullptr; }
+    for (size_t i = 0; i < entries.size(); ++i) {
+        jstring jp = env->NewStringUTF(entries[i].c_str());
+        jobject f = env->NewObject(fileCls, fileCtor, jp);
+        env->DeleteLocalRef(jp);
+        jobject uri = f ? env->CallObjectMethod(f, toUri) : nullptr;
+        if (f) env->DeleteLocalRef(f);
+        jobject url = uri ? env->CallObjectMethod(uri, toUrl) : nullptr;
+        if (uri) env->DeleteLocalRef(uri);
+        if (env->ExceptionCheck() || !url) {
+            env->ExceptionClear();
+            if (url) env->DeleteLocalRef(url);
+            env->DeleteLocalRef(urls);
+            return nullptr;
+        }
+        env->SetObjectArrayElement(urls, (jsize) i, url);
+        env->DeleteLocalRef(url);
+    }
+    jobject loader = env->NewObject(loaderCls, loaderCtor, urls, parent);
+    env->DeleteLocalRef(urls);
+    if (env->ExceptionCheck()) { env->ExceptionClear(); return nullptr; }
+    return loader;
+}
+
+static void setContextClassLoader(JNIEnv *env, jobject loader) {
+    if (!loader) return;
+    jclass threadCls = env->FindClass("java/lang/Thread");
+    if (!threadCls) { env->ExceptionClear(); return; }
+    jmethodID current = env->GetStaticMethodID(threadCls, "currentThread", "()Ljava/lang/Thread;");
+    jmethodID setter = env->GetMethodID(threadCls, "setContextClassLoader", "(Ljava/lang/ClassLoader;)V");
+    if (current && setter) {
+        jobject t = env->CallStaticObjectMethod(threadCls, current);
+        if (t) {
+            env->CallVoidMethod(t, setter, loader);
+            env->DeleteLocalRef(t);
+        }
+    }
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    env->DeleteLocalRef(threadCls);
+}
+
+// Cari kelas utama lewat system class loader, lalu URLClassLoader(classpath)
+// sebagai cadangan. Mengembalikan nullptr bila keduanya tidak menemukan kelas.
+static jclass resolveMainClass(JNIEnv *env, LaunchJob *job, std::string &via) {
+    via.clear();
+    jclass clCls = env->FindClass("java/lang/ClassLoader");
+    if (!clCls) { env->ExceptionClear(); return nullptr; }
+    jmethodID getSys = env->GetStaticMethodID(clCls, "getSystemClassLoader", "()Ljava/lang/ClassLoader;");
+    jmethodID loadCls = env->GetMethodID(clCls, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;");
+    if (!getSys || !loadCls) {
+        env->ExceptionClear();
+        env->DeleteLocalRef(clCls);
+        return nullptr;
+    }
+    jobject sysLoader = env->CallStaticObjectMethod(clCls, getSys);
+    if (env->ExceptionCheck()) { env->ExceptionClear(); sysLoader = nullptr; }
+    jclass mainCls = loadClassWith(env, sysLoader, loadCls, job->mainClass.c_str());
+    if (mainCls) {
+        via = "system class loader";
+        env->DeleteLocalRef(clCls);
+        return mainCls; // sysLoader tetap hidup sebagai referensi lokal selama panggilan native
+    }
+    jobject urlLoader = buildClasspathLoader(env, job->classpath, sysLoader);
+    if (urlLoader) {
+        mainCls = loadClassWith(env, urlLoader, loadCls, job->mainClass.c_str());
+        if (mainCls) {
+            setContextClassLoader(env, urlLoader);
+            via = "URLClassLoader(classpath)";
+        } else {
+            env->DeleteLocalRef(urlLoader);
+        }
+    }
+    if (sysLoader) env->DeleteLocalRef(sysLoader);
+    env->DeleteLocalRef(clCls);
+    return mainCls;
+}
+
+static void logMainClassDiagnostics(JNIEnv *env, LaunchJob *job) {
+    jclass sysCls = env->FindClass("java/lang/System");
+    if (sysCls) {
+        jmethodID getProp = env->GetStaticMethodID(sysCls, "getProperty",
+                                                    "(Ljava/lang/String;)Ljava/lang/String;");
+        if (getProp) {
+            jstring key = env->NewStringUTF("java.class.path");
+            jstring val = (jstring) env->CallStaticObjectMethod(sysCls, getProp, key);
+            if (env->ExceptionCheck()) env->ExceptionClear();
+            std::string prop = jstringToUtf8(env, val);
+            ALOGE("java.class.path: %zu karakter, %zu entri", prop.size(),
+                  (size_t) (std::count(prop.begin(), prop.end(), ':') + 1));
+            if (val) env->DeleteLocalRef(val);
+            env->DeleteLocalRef(key);
+        } else env->ExceptionClear();
+        env->DeleteLocalRef(sysCls);
+    } else env->ExceptionClear();
+    ALOGE("AXEL_CLASSPATH mainClass=%s (%zu entri); 12 entri pertama:",
+          job->mainClass.c_str(), (size_t) (std::count(job->classpath.begin(), job->classpath.end(), ':') + 1));
+    size_t start = 0; int shown = 0;
+    while (start <= job->classpath.size() && shown < 12) {
+        size_t pos = job->classpath.find(':', start);
+        std::string e = job->classpath.substr(start, pos == std::string::npos ? std::string::npos : pos - start);
+        if (!e.empty()) {
+            ALOGE("  cp[%d] %s (%s)", shown, e.c_str(), fileExists(e) ? "ada" : "TIDAK ADA");
+            shown++;
+        }
+        if (pos == std::string::npos) break;
+        start = pos + 1;
+    }
+}
+
 // Panggil mainClass.main(String[]) di JVM yang sudah dibuat.
 static bool invokeMain(JNIEnv *env, LaunchJob *job, std::string &err) {
-    std::string clsName = replaceAll(job->mainClass, ".", "/");
-    jclass mainCls = env->FindClass(clsName.c_str());
+    std::string via;
+    jclass mainCls = resolveMainClass(env, job, via);
     if (!mainCls) {
-        env->ExceptionDescribe();
         env->ExceptionClear();
+        logMainClassDiagnostics(env, job);
         err = "kelas utama " + job->mainClass + " tidak ditemukan di classpath";
         return false;
     }
+    ALOGI("Kelas utama %s dimuat lewat %s", job->mainClass.c_str(), via.c_str());
     jmethodID mainMethod = env->GetStaticMethodID(mainCls, "main", "([Ljava/lang/String;)V");
     if (!mainMethod) {
         env->ExceptionDescribe();
@@ -1017,6 +1178,15 @@ extern "C" JNIEXPORT jstring JNICALL
 Java_com_axel_launcher_feature_launch_nativebridge_NativeBridge_nativeStatus(
     JNIEnv *env, jobject /*thiz*/) {
     return env->NewStringUTF(axel::getStatus().c_str());
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_axel_launcher_feature_launch_nativebridge_NativeBridge_nativeIsJvmUsed(
+    JNIEnv * /*env*/, jobject /*thiz*/) {
+    // JVM yang sudah dibuat (mesin Axel atau jalur cadangan Pojav) tidak bisa
+    // dibuat ulang dalam proses yang sama. UI memakai ini untuk menandai sesi
+    // terpakai dan meminta force stop alih-alih menjebak pengguna ke error.
+    return (axel::g_vmCreated || axel::g_pojav.vmStarted) ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT void JNICALL

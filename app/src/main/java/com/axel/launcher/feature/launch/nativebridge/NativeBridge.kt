@@ -84,6 +84,16 @@ object NativeBridge {
         return runCatching { nativeStatus() }.getOrElse { "GAGAL: status bridge tidak terbaca: ${it.message}" }
     }
 
+    /**
+     * Apakah JVM Minecraft sudah pernah dibuat di proses ini (mesin Axel atau
+     * jalur cadangan Pojav). JVM tidak bisa dibuat dua kali dalam satu proses,
+     * jadi status ini dipakai UI untuk meminta force stop alih-alih mencoba lagi.
+     */
+    fun isJvmUsed(): Boolean {
+        if (!ensureLoaded()) return false
+        return runCatching { nativeIsJvmUsed() }.getOrDefault(false)
+    }
+
     /** Dipanggil lapisan input (overlay sentuh) untuk meneruskan event ke bridge. */
     fun sendInput(eventType: Int, a: Float, b: Float, c: Float) {
         if (!ensureLoaded()) return
@@ -93,6 +103,7 @@ object NativeBridge {
     // ── Diekspos ke C++ (axel_bridge.cpp) — JANGAN ubah tanda tangan tanpa mengubah C++ ──
     private external fun nativeStartGame(surface: Any?, args: Array<String>, env: Array<String>): String
     private external fun nativeStatus(): String
+    private external fun nativeIsJvmUsed(): Boolean
     private external fun nativeSendInput(eventType: Int, a: Float, b: Float, c: Float)
 
     /** Kode event input yang dikenali bridge (samakan dengan konstanta di C++). */

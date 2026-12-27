@@ -71,8 +71,9 @@ AxelLauncher/
 │  │  │  ├─ feature/background/
 │  │  │  │  └─ DynamicBackground.kt               # gambar/video, pause ON_STOP, throttled
 │  │  │  ├─ feature/music/
-│  │  │  │  ├─ MusicStreamResolver.kt            # interface extractor (modular, bisa diganti)
-│  │  │  │  └─ MusicPlayerController.kt           # Media3 session lifecycle-safe
+│  │  │  │  ├─ MusicStreamResolver.kt            # stub lama (tidak dipakai UI)
+│  │  │  │  ├─ YtMusicRepository.kt               # NewPipeExtractor: cari + resolve stream YT Music
+│  │  │  │  └─ MusicPlayerController.kt           # Media3 ExoPlayer, playlist YT Music tersimpan
 │  │  │  ├─ feature/touchcontrol/
 │  │  │  │  ├─ OverlayConfig.kt                   # tema Nebula/Kosmik/Minimal + layout
 │  │  │  │  └─ TouchOverlay.kt                    # D-pad, tombol, hotbar (Compose)
@@ -105,11 +106,16 @@ AxelLauncher/
 - **`feature/background/DynamicBackground.kt`** — gambar (Coil, ukuran
   layar) atau video pendek looped+mute (Media3 `ExoPlayer`), auto-pause
   saat `ON_STOP` / saat game berjalan.
-- **`feature/music/*`** — pemutar ringan berbasis *stream resolver* modular:
-  UI hanya tahu `resolve(query/id) -> audioStreamUrl`. Implementasi
-  resolver YouTube Music adalah **stub berantarmuka jelas** (lihat catatan
-  teknis §4 — endpoint YouTube sering berubah & sensitif ToS).
-  Kontrol: play/pause, next/prev, seek, volume, ducking opsional.
+- **`feature/music/*`** — pemutar dengan sumber **wajib YouTube Music**:
+  `YtMusicRepository` memakai NewPipeExtractor v0.27.1 (lewat JitPack) untuk
+  mencari lagu di music.youtube.com (filter `MUSIC_SONGS`) lalu mengambil
+  URL stream audio (`StreamInfo.getInfo`, utamakan M4A progressive, fallback
+  WebM/Opus). `MusicPlayerController` memutar stream itu dengan Media3
+  ExoPlayer (header Origin/Referer YouTube Music), menyimpan playlist
+  berbasis `videoId` + volume di prefs `axel_music`, dan resolve di
+  `Dispatchers.IO`. Kontrol: cari, putar, tambah/hapus playlist, play/pause,
+  next/prev, seek, volume, ducking opsional. Integrasi **tidak resmi** (bukan
+  API resmi YouTube/YouTube Music) — lihat catatan teknis §4.
 - **`feature/touchcontrol/*`** — overlay ala Bedrock: joystick/D-pad, jump,
   sneak, sprint, hotbar, gesture kamera. Tema **Nebula** (ungu-biru galaksi,
   glow lembut), **Kosmik** (hitam-bintang, aksen sian), dan Minimal.
@@ -161,13 +167,16 @@ Ini bagian terpenting — jangan lewati sebelum menulis kode launch.
    justru memicu LMK. `MemoryGuard` memvalidasi: alokasi disarankan
    ≤ 50% RAM fisik (dan melihat `memoryClass` bila device membatasi
    heap per-proses). Di HP 3–4 GB, 1–1.5 GB per instance realistis.
-4. **YouTube Music / extractor rapuh.** Endpoint & format stream
-   YouTube berubah berkala, dibatasi bot-detection, dan penggunaan
-   untuk audio-only di luar aplikasi resminya berisiko melanggar
-   Ketentuan Layanan YouTube. Karena itu arsitekturnya modular:
-   `MusicStreamResolver` adalah interface — implementasi konkret
-   bisa diganti/diperbarui tanpa menyentuh UI/player, dan repo ini
-   hanya menyediakan stub-nya. Jangan meng-hardcode URL stream.
+4. **YouTube Music / extractor rapuh.** Music Player kini benar-benar
+   mengambil lagu dari YouTube Music lewat NewPipeExtractor (pencarian
+   music.youtube.com + ekstraksi URL stream audio dinamis, tanpa hardcode
+   URL). Ini integrasi **tidak resmi**: endpoint & format stream YouTube
+   berubah berkala, dibatasi bot-detection (429/captcha), sebagian lagu
+   (Premium/login/usia/wilayah) tidak bisa diputar tanpa akun, dan
+   penggunaannya berisiko melanggar Ketentuan Layanan YouTube. Bila
+   rusak, perbarui versi NewPipeExtractor di `gradle/libs.versions.toml`;
+   logika ekstraksi terpusat di `YtMusicRepository.kt`. Jangan
+   meng-hardcode URL stream.
 5. **Keamanan & integritas file.** Selalu verifikasi SHA-1 file dari
    Modrinth sebelum dipakai (`files[].hashes.sha1`), unduh via
    streaming ke file temp lalu rename atomik, jangan pernah
@@ -184,9 +193,11 @@ Ini bagian terpenting — jangan lewati sebelum menulis kode launch.
 
 1. Buka folder ini di Android Studio (Hedgehog ke atas), Gradle sync.
 2. Pilih device/emulator API 26+ (disarankan 30+), tekan Run `app`.
-3. Kode inti di atas terkompilasi mandiri; fitur launch Minecraft
-   nyata & resolver YouTube adalah titik ekstensi yang ditandai
-   jelas di `RuntimeManager`/`MusicStreamResolver` (stub).
+3. Kode inti di atas terkompilasi mandiri; peluncuran Minecraft memakai
+   mesin Axel + bridge Pojav, dan Music Player mengambil audio dari
+   YouTube Music lewat NewPipeExtractor (`YtMusicRepository`). Kompilasi
+   butuh JitPack (sudah di `settings.gradle.kts`) dan core library
+   desugaring; uji end-to-end YouTube Music tetap butuh HP + internet.
 
 
 ## 0.9.5 — Multi-instance
@@ -217,3 +228,9 @@ Ini bagian terpenting — jangan lewati sebelum menulis kode launch.
 
 ## 0.9.28 — Fix import MojangClient di panel Mainkan
 - Menambahkan import `MojangClient` yang hilang di `GameLaunchPanel.kt` (penyebab gagal kompilasi CI 0.9.27). Audit statis internal: import, tanda tangan fungsi, simbol JNI, dan keseimbangan kurung semua diverifikasi.
+
+## 0.9.29 — Fix peluncuran (kelas utama/JVM terpakai) & Music Player YouTube Music
+- **Fix "kelas utama tidak ditemukan di classpath"**: `invokeMain` di `axel_bridge.cpp` kini mencari kelas utama lewat `ClassLoader.getSystemClassLoader().loadClass`, dengan fallback `URLClassLoader` dari `AXEL_CLASSPATH` + set context class loader dan log diagnostik classpath. `client.jar` divalidasi benar-benar berisi kelas utama dari `version.json`; bila tidak, dianggap belum lengkap dan diunduh ulang oleh `ensureMojangFiles`.
+- **Sesi JVM terpakai**: `nativeIsJvmUsed`/`NativeBridge.isJvmUsed` dipakai `RuntimeStatus.jvmUsed`; `playable` false dan panel Mainkan menampilkan instruksi force stop alih-alih membuka game yang pasti gagal. Warning palsu library ber-classifier (`natives-linux`) dihapus dari classpath.
+- **Music Player wajib YouTube Music**: pencarian lagu di music.youtube.com + resolve stream audio via NewPipeExtractor v0.27.1 (JitPack, butuh core library desugaring 2.1.5), diputar ExoPlayer dengan header YouTube Music. UI baru: kotak cari, daftar hasil, playlist `videoId` tersimpan. Pemilih file lokal dihapus; track lama tanpa `videoId` dibuang.
+- Catatan jujur: integrasi YouTube Music tidak resmi (berisiko melanggar ToS, bisa berhenti bila server YouTube berubah; lagu Premium/login/usia/wilayah tidak bisa diputar) dan seluruh perubahan 0.9.29 baru lolos cek statis — belum dikompilasi/diuji di perangkat.

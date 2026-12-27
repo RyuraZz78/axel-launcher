@@ -3,6 +3,7 @@
 -keep class com.axel.launcher.feature.instance.** { *; }
 -keep class com.axel.launcher.feature.modrinth.** { *; }
 -keep class com.axel.launcher.feature.minecraft.** { *; }
+-keep class com.axel.launcher.feature.music.** { *; }
 -keepattributes Signature, InnerClasses, EnclosingMethod
 
 # Jembatan JNI: nama kelas & method harus tetap sama karena dicari dari kode
@@ -10,3 +11,12 @@
 # dan RegisterNatives milik libpojavexec.so).
 -keep class com.axel.launcher.feature.launch.nativebridge.NativeBridge { *; }
 -keep class org.lwjgl.glfw.CallbackBridge { *; }
+
+# NewPipeExtractor + dependensi runtime (Rhino JS, nanojson, jsoup) — dipanggil
+# lewat refleksi/dinamis oleh extractor YouTube; jangan di-obfuscate di release.
+-keep class org.schabi.newpipe.extractor.** { *; }
+-keep class org.mozilla.javascript.** { *; }
+-keep class com.grack.nanojson.** { *; }
+-dontwarn org.mozilla.javascript.**
+-dontwarn javax.script.**
+-dontwarn org.jsoup.**

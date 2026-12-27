@@ -1,10 +1,8 @@
 package com.axel.launcher
 
 import android.content.Context
-import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -51,7 +49,6 @@ import com.axel.launcher.feature.instance.CreateInstanceWizard
 import com.axel.launcher.feature.instance.ManageInstanceCard
 import com.axel.launcher.feature.launch.GameLaunchPanel
 import com.axel.launcher.feature.music.MusicPlayerController
-import com.axel.launcher.feature.music.MusicTrack
 import com.axel.launcher.feature.settings.GameSettings
 import com.axel.launcher.feature.settings.LaunchSettings
 import com.axel.launcher.feature.touchcontrol.ControlPanel
@@ -843,17 +840,6 @@ private fun ControlSettingsPanel(
     }
 }
 
-private fun queryTrackTitle(context: Context, uri: Uri): String {
-    val name = runCatching {
-        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-            if (c.moveToFirst()) c.getString(0) else null
-        }
-    }.getOrNull()
-    return name?.takeIf { it.isNotBlank() }
-        ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
-        ?: uri.toString()
-}
-
 private fun formatMs(ms: Long): String {
     val totalSec = (ms / 1000).coerceAtLeast(0)
     val m = totalSec / 60
@@ -861,24 +847,15 @@ private fun formatMs(ms: Long): String {
     return m.toString().padStart(2, '0') + ":" + s.toString().padStart(2, '0')
 }
 
-/** Music player nyata: tambah lagu audio dari perangkat (SAF), playlist tersimpan, kontrol penuh. */
+/**
+ * Music player dengan sumber WAJIB YouTube Music:
+ * cari lagu (NewPipeExtractor, filter MUSIC_SONGS) lalu putar stream audio YT Music
+ * lewat ExoPlayer. Tidak ada lagi pemilih file lokal.
+ */
 @Composable
 private fun MusicPanel(controller: MusicPlayerController) {
-    val context = LocalContext.current
     val state by controller.state.collectAsStateWithLifecycle()
-    val picker = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenMultipleDocuments()
-    ) { uris: List<Uri> ->
-        if (uris.isNotEmpty()) {
-            uris.forEach { uri ->
-                runCatching {
-                    context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-            }
-            val tracks = uris.map { uri -> MusicTrack(uri.toString(), queryTrackTitle(context, uri)) }
-            controller.addTracks(tracks)
-        }
-    }
+    var query by remember { mutableStateOf(state.query) }
 
     Column(Modifier.fillMaxSize()) {
         Card(
@@ -888,19 +865,34 @@ private fun MusicPanel(controller: MusicPlayerController) {
         ) {
             Column(Modifier.padding(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("🎵 Music Player", style = MaterialTheme.typography.titleMedium,
+                    Text("🎵 Music Player — YouTube Music", style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    Button(onClick = { picker.launch(arrayOf("audio/*")) }) { Text("＋ Tambah Lagu") }
-                    Spacer(Modifier.width(6.dp))
                     OutlinedButton(
                         onClick = { controller.clearPlaylist() },
                         enabled = state.tracks.isNotEmpty(),
                     ) { Text("Hapus Semua") }
                 }
                 Spacer(Modifier.height(4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        singleLine = true,
+                        enabled = !state.searching,
+                        label = { Text("Cari lagu atau artis di YouTube Music") },
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Button(
+                        onClick = { controller.search(query) },
+                        enabled = !state.searching,
+                    ) { Text(if (state.searching) "Mencari…" else "🔍 Cari") }
+                }
+                Spacer(Modifier.height(4.dp))
                 Text(
-                    "Pilih file audio dari perangkat (mp3/ogg/wav/m4a). Playlist & volume tersimpan otomatis; " +
-                        "musik berhenti hanya saat aplikasi ditutup.",
+                    "Sumber wajib YouTube Music (music.youtube.com) lewat NewPipeExtractor — integrasi tidak " +
+                        "resmi, butuh internet, dan bisa berhenti kapan saja bila server YouTube berubah. " +
+                        "Lagu Premium/login/usia/wilayah tidak bisa diputar tanpa akun. Playlist & volume tersimpan otomatis.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -918,7 +910,19 @@ private fun MusicPanel(controller: MusicPlayerController) {
         ) {
             Column(Modifier.padding(12.dp)) {
                 Text(state.title ?: "Belum ada lagu diputar", style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
+                    color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold, maxLines = 1)
+                state.artist?.let { artist ->
+                    Text(artist, style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                }
+                if (state.resolving) {
+                    Spacer(Modifier.height(4.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Mengambil stream audio dari YouTube Music…", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
                 val durSec = (state.durationMs / 1000f).coerceAtLeast(0f)
                 val maxDur = if (durSec > 0f) durSec else 1f
                 Slider(
@@ -938,17 +942,17 @@ private fun MusicPanel(controller: MusicPlayerController) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OutlinedButton(
                         onClick = { controller.prev() },
-                        enabled = state.tracks.isNotEmpty(),
+                        enabled = state.tracks.isNotEmpty() && !state.resolving,
                     ) { Text("⏮") }
                     Spacer(Modifier.width(6.dp))
                     Button(
                         onClick = { controller.toggle() },
-                        enabled = state.tracks.isNotEmpty(),
-                    ) { Text(if (state.isPlaying) "⏸ Pause" else "▶ Putar") }
+                        enabled = state.tracks.isNotEmpty() && !state.resolving,
+                    ) { Text(if (state.resolving) "Memuat…" else if (state.isPlaying) "⏸ Pause" else "▶ Putar") }
                     Spacer(Modifier.width(6.dp))
                     OutlinedButton(
                         onClick = { controller.next() },
-                        enabled = state.tracks.isNotEmpty(),
+                        enabled = state.tracks.isNotEmpty() && !state.resolving,
                     ) { Text("⏭") }
                     Spacer(Modifier.width(10.dp))
                     Text("Vol", style = MaterialTheme.typography.labelSmall)
@@ -963,44 +967,102 @@ private fun MusicPanel(controller: MusicPlayerController) {
             }
         }
         Spacer(Modifier.height(8.dp))
-        Card(
-            modifier = Modifier.fillMaxWidth().weight(1f),
-            shape = RoundedCornerShape(18.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f)),
-        ) {
-            Column(Modifier.fillMaxSize().padding(12.dp)) {
-                Text("Playlist (${state.tracks.size})", style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                Spacer(Modifier.height(6.dp))
-                if (state.tracks.isEmpty()) {
-                    Text(
-                        "Belum ada lagu. Ketuk “＋ Tambah Lagu” lalu pilih file audio dari perangkat.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        itemsIndexed(state.tracks, key = { idx, tr -> idx.toString() + ":" + tr.uri }) { idx, track ->
-                            val active = idx == state.currentIndex
-                            Row(
-                                Modifier.fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(
-                                        if (active) MaterialTheme.colorScheme.primaryContainer
-                                        else Color.Transparent
-                                    )
-                                    .clickable { controller.playIndex(idx) }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    (if (active) "▶ " else "") + (idx + 1) + ". " + track.title,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (active) MaterialTheme.colorScheme.onPrimaryContainer
-                                    else MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                TextButton(onClick = { controller.removeTrack(idx) }) { Text("Hapus") }
+        Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // ── Hasil pencarian YouTube Music ──
+            Card(
+                modifier = Modifier.weight(1.1f).fillMaxHeight(),
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f)),
+            ) {
+                Column(Modifier.fillMaxSize().padding(12.dp)) {
+                    Text("Hasil YouTube Music (${state.results.size})", style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                    Spacer(Modifier.height(6.dp))
+                    if (state.results.isEmpty()) {
+                        Text(
+                            if (state.searching) "Mencari di YouTube Music…"
+                            else "Belum ada hasil. Ketik judul lagu/artis di kotak atas lalu tekan Cari.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            itemsIndexed(state.results, key = { idx, tr -> "r:" + idx + ":" + tr.videoId }) { _, track ->
+                                val inPlaylist = state.tracks.any { it.videoId == track.videoId }
+                                Row(
+                                    Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(track.title, style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
+                                        val meta = listOf(track.artist, formatMs(track.durationMs))
+                                            .filter { it.isNotBlank() }.joinToString(" · ")
+                                        Text(meta, style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                    }
+                                    TextButton(
+                                        onClick = { controller.playTrack(track) },
+                                        enabled = !state.resolving,
+                                    ) { Text("▶") }
+                                    TextButton(
+                                        onClick = { controller.addToPlaylist(track) },
+                                        enabled = !inPlaylist,
+                                    ) { Text(if (inPlaylist) "✓" else "＋") }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            // ── Playlist tersimpan ──
+            Card(
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f)),
+            ) {
+                Column(Modifier.fillMaxSize().padding(12.dp)) {
+                    Text("Playlist (${state.tracks.size})", style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                    Spacer(Modifier.height(6.dp))
+                    if (state.tracks.isEmpty()) {
+                        Text(
+                            "Playlist kosong. Cari lagu di kiri lalu tekan ＋ untuk menambah atau ▶ untuk langsung memutar.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            itemsIndexed(state.tracks, key = { idx, tr -> "p:" + idx + ":" + tr.videoId }) { idx, track ->
+                                val active = idx == state.currentIndex
+                                Row(
+                                    Modifier.fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(
+                                            if (active) MaterialTheme.colorScheme.primaryContainer
+                                            else Color.Transparent
+                                        )
+                                        .clickable(enabled = !state.resolving) { controller.playIndex(idx) }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            (if (active) "▶ " else "") + (idx + 1) + ". " + track.title,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (active) MaterialTheme.colorScheme.onPrimaryContainer
+                                            else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                        )
+                                        if (track.artist.isNotBlank()) {
+                                            Text(track.artist, style = MaterialTheme.typography.labelSmall,
+                                                color = if (active) MaterialTheme.colorScheme.onPrimaryContainer
+                                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1)
+                                        }
+                                    }
+                                    TextButton(onClick = { controller.removeTrack(idx) }) { Text("Hapus") }
+                                }
                             }
                         }
                     }

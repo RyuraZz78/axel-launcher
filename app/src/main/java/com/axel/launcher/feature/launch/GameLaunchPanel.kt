@@ -163,6 +163,14 @@ fun GameLaunchPanel(
                 var mojangError: String? = null
                 var stPre = runtimeManager.status(mcVer)
                 status = stPre
+                // JVM sudah pernah dibuat di proses ini: jangan pasang/unduh apa pun,
+                // dan jangan buka game (pasti gagal) — arahkan ke force stop.
+                if (stPre.jvmUsed) {
+                    message = "JVM Minecraft sudah pernah dijalankan di proses ini. " +
+                        "Tutup paksa aplikasi Axel (force stop) lalu buka lagi untuk bermain kembali."
+                    if (openWhenReady) { consumedAutoPlay = true; onAutoPlayConsumed() }
+                    return@launch
+                }
                 if (repairMojang && instData != null && mojangClient != null && !stPre.mojangFilesComplete) {
                     message = "Melengkapi file Minecraft resmi yang belum lengkap…"
                     runCatching { ensureMojangFiles(instData, mojangClient, mojangRoot) }
@@ -234,7 +242,7 @@ fun GameLaunchPanel(
         }
     }
 
-    if (showGame && instance != null) {
+    if (showGame && instance != null && status?.jvmUsed != true) {
         val gameDir = gameDirFor?.invoke(instance.id) ?: withContextFile(instance, mojangRoot)
         val validation = LaunchProfileBuilder.build(instance, gameDir, deviceMemory ?: dummyMemory())
         val profile = validation.profile
@@ -272,6 +280,11 @@ fun GameLaunchPanel(
         val inst = instance ?: return@LaunchedEffect
         if (st.playable) {
             if (autoPlay && !consumedAutoPlay) { showGame = true; consumedAutoPlay = true; onAutoPlayConsumed() }
+            return@LaunchedEffect
+        }
+        if (st.jvmUsed) {
+            // Sesi JVM sudah terpakai: jangan coba-coba buka game atau pasang runtime.
+            if (autoPlay && !consumedAutoPlay) { consumedAutoPlay = true; onAutoPlayConsumed() }
             return@LaunchedEffect
         }
         if (!autoPreparing && !autoPrepareTried) {
@@ -333,6 +346,30 @@ fun GameLaunchPanel(
                     Spacer(Modifier.height(8.dp))
                     StatusLine("Library jembatan JNI (libaxelbridge)", st.bridgeLibraryLoaded)
                     when {
+                        st.jvmUsed -> {
+                            Text(
+                                "Sesi JVM Minecraft di proses ini sudah terpakai (pernah dibuat sebelumnya). " +
+                                    "JVM tidak bisa dibuat dua kali dalam satu proses aplikasi.",
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "Tutup paksa aplikasi Axel (force stop) — mis. Setting Android → Aplikasi → Axel → " +
+                                    "Hentikan paksa, atau usap aplikasi dari daftar recent — lalu buka lagi untuk bermain kembali.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                "Bila game gagal dimulai pada sesi ini, logcat tag AxelBridge/AxelJvm dan " +
+                                    "files/logs/axel-jvm.log di folder game berisi penyebabnya.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedButton(onClick = { refresh() }) { Text("↻ Periksa ulang") }
+                        }
                         st.playable -> {
                             Text(
                                 "✓ Semua siap (file Mojang lengkap + JVM Android + bridge LWJGL + JNI termuat). Profil JVM: -Xmx${instance.allocatedRamMb}M.",
@@ -521,10 +558,15 @@ private suspend fun ensureMojangFiles(
     val versionDir = File(minecraftRoot, inst.minecraftVersion)
     val clientJar = File(versionDir, inst.minecraftVersion + ".jar")
     val versionJson = File(versionDir, inst.minecraftVersion + ".json")
-    if (!clientJar.exists() || clientJar.length() <= 0L || !versionJson.exists() || versionJson.length() <= 0L) {
+    val detail = mojang.fetchVersionDetail(entry)
+    val mainClass = detail.mainClass.takeIf { it.isNotBlank() } ?: "net.minecraft.client.main.Main"
+    // client.jar harus benar-benar berisi kelas utama; file > 0 byte yang rusak
+    // atau hasil unduhan terputus harus diunduh ulang, bukan dianggap lengkap.
+    val clientOk = versionJson.exists() && versionJson.length() > 0L && jarContainsClass(clientJar, mainClass)
+    if (!clientOk) {
+        if (clientJar.exists()) clientJar.delete()
         mojang.downloadClient(entry, minecraftRoot) { }
     }
-    val detail = mojang.fetchVersionDetail(entry)
     mojang.downloadAssets(detail, File(minecraftRoot, "assets")) { _, _ -> }
     val libsDir = File(minecraftRoot, "libraries")
     mojang.downloadLibraries(detail, libsDir) { _, _ -> }

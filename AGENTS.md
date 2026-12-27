@@ -11,11 +11,12 @@ versi, atau keputusan teknis penting.**
   Kotlin + Jetpack Compose. Gaya PojavLauncher, tanpa root, semua perubahan bisa
   dibalik (tidak mengubah file sistem).
 - **Target pengguna**: HP Android 10+ (minSdk 26, targetSdk 28, compileSdk 35).
-- **Versi saat ini**: `0.9.28` (versionCode 39) — lihat `app/build.gradle.kts`.
+- **Versi saat ini**: `0.9.29` (versionCode 40) — lihat `app/build.gradle.kts`.
 - **Fitur utama**: Instance Manager (wizard popup), unduh Minecraft resmi dari
   Mojang (client, assets, libraries, natives), Modrinth (mod & modpack), loader
   resmi Fabric/Quilt/Forge/NeoForge, background dinamis + palet warna, pemutar
-  musik lokal (Media3 ExoPlayer dengan playlist tersimpan), overlay kontrol
+  musik bersumber WAJIB YouTube Music (Media3 ExoPlayer + NewPipeExtractor,
+  pencarian MUSIC_SONGS + resolve stream audio, playlist tersimpan), overlay kontrol
   sentuh ala Bedrock yang bisa dikustomisasi (geser posisi + tambah/hapus
   tombol), Setting global (resolusi game, batas FPS, renderer), tab About, dan
   peluncuran game memakai **metode PojavLauncher asli** (JRE17/JRE21
@@ -67,8 +68,10 @@ app/src/main/java/com/axel/launcher/
   feature/minecraft/*                MojangClient (API resmi Mojang, streaming, SHA-1),
                                      (dihapus 0.9.5 — kini wizard instance)
   feature/modrinth/*                 ModrinthClient (API v2), DownloadQueue
-  feature/music/*                    MusicPlayerController (ExoPlayer + playlist lokal tersimpan),
-                                     MusicStreamResolver (stub lama, tidak dipakai UI)
+  feature/music/*                    YtMusicRepository (NewPipeExtractor: cari YT Music +
+                                     resolve stream audio), MusicPlayerController (ExoPlayer,
+                                     playlist YT Music tersimpan), MusicStreamResolver (stub
+                                     lama, tidak dipakai UI)
   feature/touchcontrol/*             ControlPanel (kustomisasi geser/tambah tombol), ControlPrefs
                                      (prefs axel_touch), OverlayConfig, TouchOverlay
   feature/launch/                    LaunchProfile (heap via MemoryGuard), RuntimeManager
@@ -106,11 +109,17 @@ Lokasi data runtime: `filesDir/runtime/` (`jre17/`, `lwjgl-bridge/`,
 3. **`RuntimeManager.status()`**: memeriksa file Mojang + JRE + bridge Pojav
    (`isPojavBridgeInstalled` = `libpojavexec.so` + `libgl4es_114.so` +
    `lwjgl-glfw-classes.jar` tidak kosong) + memanggil `NativeBridge.ensureLoaded()`.
-   `RuntimeStatus.playable` menentukan munculnya tombol "▶ Mainkan".
+   `clientJarOk` memvalidasi isi `client.jar` benar-benar punya kelas utama dari
+   `version.json` (`jarContainsClass`, ZipFile), bukan sekadar > 0 byte;
+   `jvmUsed` = `NativeBridge.isJvmUsed()` (`nativeIsJvmUsed` di C++, true bila
+   `g_vmCreated`/`g_pojav.vmStarted`); `playable` false saat `jvmUsed` dan UI panel
+   Mainkan menampilkan instruksi force stop.
 4. **`RuntimeManager.buildLaunchSpec()`**: menyusun dari `version.json` resmi:
    - classpath: `lwjgl-glfw-classes.jar` **paling depan**, jar lain di
-     `lwjgl-bridge/**`, client.jar, library Maven Mojang yang lolos rule linux
-     dan ada di disk.
+     `lwjgl-bridge/**`, client.jar (hanya bila berisi kelas utama, kalau tidak
+     warning minta unduh ulang), library Maven Mojang yang lolos rule linux
+     dan ada di disk. Entri ber-classifier `group:artifact:version:natives-linux`
+     dilewati (natives, bukan classpath; tidak memunculkan warning palsu).
    - argumen JVM: opsi instance dari `profile.jvmArgs` (hanya yang diawali `-`, bukan
      `--`; opsi yang ditimpa dibuang) + opsi wajib Pojav (`-Djava.home`,
      `-Duser.home`, `-Dos.name=Linux`, `-Dos.version=Android-<REL>`,
@@ -144,7 +153,9 @@ Lokasi data runtime: `filesDir/runtime/` (`jre17/`, `lwjgl-bridge/`,
      `JNI_CreateJavaVM` dari jvmArgs instance/Kotlin + `-Djava.class.path`
      (classpath dari `AXEL_CLASSPATH`; `-cp`/dup java.class.path dibuang; jamin
      java.home/java.library.path/os.name), `JNI_CreateJavaVM(ignoreUnrecognized)`,
-     lalu `FindClass(mainClass)` + `main(String[])` lewat JNI (`invokeMain`).
+     lalu resolusi `mainClass` lewat `ClassLoader.getSystemClassLoader().loadClass`
+     (fallback `URLClassLoader(AXEL_CLASSPATH)` + set context class loader, log
+     diagnostik classpath) + `main(String[])` lewat JNI (`invokeMain`).
      Tanpa lapisan VMLauncher/JLI_Launch. Sukses → `SELESAI: ... (mesin Axel)`.
      Gagal membuat JVM → fallback otomatis ke VMLauncher Pojav (di bawah).
    - **JALUR CADANGAN POJAV** `runPojavLaunch`/`launchViaPojav` (dipakai bila
@@ -174,9 +185,9 @@ Lokasi data runtime: `filesDir/runtime/` (`jre17/`, `lwjgl-bridge/`,
      `JNI_OnLoad` dipanggil lagi dengan vm JRE (cabang yang mengisi `runtimeJavaVMPtr`);
      ini normal dan diandalkan GLFW Pojav.
 6. **Kotlin `NativeBridge`**: `ensureLoaded()`, `startGame(surface, args, env)`,
-   `status()`, `sendInput(eventType, a, b, c)`; konstanta di `InputEvent`.
+   `status()`, `isJvmUsed()`, `sendInput(eventType, a, b, c)`; konstanta di `InputEvent`.
    Nama simbol JNI harus cocok dengan `Java_com_axel_launcher_feature_launch_nativebridge_NativeBridge_*`
-   di C++ (`nativeStartGame`, `nativeStatus`, `nativeSendInput`).
+   di C++ (`nativeStartGame`, `nativeStatus`, `nativeIsJvmUsed`, `nativeSendInput`).
 7. **`GameScreen`**: `SurfaceView` + `TouchOverlay`. Drag = TOUCH_DOWN/MOVE/UP.
    Tombol overlay → keycode GLFW: JUMP 32 (Space), SNEAK 340 (Left Shift),
    SPRINT 341 (Left Ctrl), INVENTORY 69 (E), HOTBAR 49 (1), CHAT 84 (T),
@@ -220,9 +231,15 @@ Lokasi data runtime: `filesDir/runtime/` (`jre17/`, `lwjgl-bridge/`,
 - Renderer: **OpenGL ES 3 via GL4ES** (`opengles3`) default, `opengles2`
   tersedia. Opsi Vulkan/Zink di Setting bersifat eksperimental dan belum ada
   library Zink yang dibundel.
-- Pemutar musik memakai file audio lokal (SAF `OpenMultipleDocuments`, playlist
-  + volume di prefs `axel_music`). `MusicStreamResolver` (stub lama) tidak
-  dipakai UI; tidak ada streaming YouTube.
+- Pemutar musik WAJIB dari YouTube Music: pencarian `YtMusicRepository.search`
+  (NewPipeExtractor v0.27.1 lewat JitPack, filter `MUSIC_SONGS`) + `resolveAudio`
+  (`StreamInfo.getInfo(ServiceList.YouTube, watch?v=ID)`, pilih M4A progressive
+  lalu WebM/Opus) diputar ExoPlayer dengan header Origin/Referer YouTube Music.
+  Playlist + volume di prefs `axel_music`; `MusicTrack` berbasis `videoId`
+  (track lama tanpa videoId dibuang saat load). Wajib core library desugaring
+  (NewPipeExtractor memakai API Java 11+). Integrasi TIDAK RESMI, butuh internet,
+  berisiko melanggar ToS YouTube dan bisa berhenti bila server berubah; belum
+  diuji end-to-end di perangkat. `MusicStreamResolver` (stub lama) tidak dipakai UI.
 - Batas FPS ditulis ke options.txt instance (`maxFps`, 260 = tak terbatas)
   lewat `GameSettings.applyFpsLimit` saat game dimulai; resolusi & renderer
   diambil dari `LaunchSettings` (prefs `axel_settings`).
@@ -320,6 +337,8 @@ Lokasi data runtime: `filesDir/runtime/` (`jre17/`, `lwjgl-bridge/`,
 - 0.9.21/32: bundel JRE17 juga — assets/pojav-runtime/jre17/ (universal.tar.xz + bin-arm64.tar.xz dari components/jre-new Pojav, Java 17.0.14). installBundledRuntime kini mengekstrak JRE17 ke runtime/jre17 DAN JRE21 ke runtime/jre21 (marker .bundled-pojav-v2), plus helper isJre17Installed; RuntimeManager memilih JRE17 untuk MC yang butuh ≤17 dan JRE21 untuk ≥21. Cek kurung stripper: seimbang.
 
 - 0.9.22/33: fix compile CI 0.9.21 — jre17Dir (tidak ada) diganti jreDir pada ekstraksi JRE17 bawaan.
+
+- 0.9.29/40: fix peluncuran "kelas utama tidak ditemukan" (resolusi mainClass JNI via system class loader + fallback URLClassLoader dari AXEL_CLASSPATH + log diagnostik), status playable memvalidasi isi client.jar (`jarContainsClass`), tombol/autoPlay tidak menjebak saat JVM sudah terpakai (`jvmUsed`/`nativeIsJvmUsed`, UI force stop), `ensureMojangFiles` unduh ulang client.jar rusak, entri library ber-classifier tidak dianggap jar classpath; Music Player diganti total ke YouTube Music (NewPipeExtractor v0.27.1 + desugaring, UI cari + hasil + playlist, ExoPlayer stream audio YT Music). Cek statis kurung/string seimbang + simbol JNI cocok; BELUM dikompilasi/diuji di perangkat.
 
 - 0.9.28/39: fix compile CI 0.9.27 — import `MojangClient` yang hilang di `GameLaunchPanel.kt` (anchor patch sebelumnya tidak cocok) ditambahkan; audit statis menyeluruh: semua import internal ter-resolve, tanda tangan `status`/`buildLaunchSpec` cocok semua pemanggil, simbol JNI utuh, kurung seimbang di 34 file.\n\n- 0.9.27/38: fix compile CI 0.9.26 (`getOrDefault(false)` di AccountSkinLoader) + fix bug nyata natives-linux: `MojangClient.downloadLibraries` kini mendukung library ber-classifier format Mojang modern (`group:artifact:version:natives-linux` disimpan sebagai `$artifact-$version-$classifier.jar`, tidak lagi dilewati/ditimpa) sehingga natives-linux ✓ untuk MC 1.20+; GameLaunchPanel menerima `mojangClient`, otomatis melengkapi file Mojang (client/assets/libraries/natives via `ensureMojangFiles`) + memasang runtime bawaan walau panel dibuka manual (tidak lagi bergantung `mojangFilesComplete`), tombol "🔧 Perbaiki file otomatis" di cabang file belum lengkap, autoPlay tidak dikonsumsi sebelum persiapan selesai.
 

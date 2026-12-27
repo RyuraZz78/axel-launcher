@@ -10,6 +10,8 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        // NewPipeExtractor (pencarian & stream YouTube Music) dirilis lewat JitPack.
+        maven("https://jitpack.io")
     }
 }
 rootProject.name = "AxelLauncher"

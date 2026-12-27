@@ -229,6 +229,10 @@ Ini bagian terpenting — jangan lewati sebelum menulis kode launch.
 ## 0.9.28 — Fix import MojangClient di panel Mainkan
 - Menambahkan import `MojangClient` yang hilang di `GameLaunchPanel.kt` (penyebab gagal kompilasi CI 0.9.27). Audit statis internal: import, tanda tangan fungsi, simbol JNI, dan keseimbangan kurung semua diverifikasi.
 
+## 0.9.31 — Launcher tidak dirender saat bermain
+- Sesi game dipegang di root MainActivity (`activeGame` + callback `onStartGame` dari panel Mainkan). Selama bermain hanya `GameScreen` dan overlay sentuh yang dikomposisi; rail navigasi, kolom profil, kartu, dan background dinamis berhenti dirender sehingga lebih ringan. Saat keluar, panel Mainkan dipasang ulang dan memeriksa ulang status.
+- Catatan jujur: belum dikompilasi/diuji di perangkat; perubahan hanya lolos cek statis.
+
 ## 0.9.30 — Game fullscreen & editor kontrol layar penuh
 - **Saat bermain fullscreen**: layar game dibuka dalam Dialog layar penuh yang menutupi seluruh layar (termasuk rail & judul launcher), menyembunyikan status/nav bar (swipe untuk memunculkan sementara), layar tetap menyala, mendukung layar ber-cutout, dan tombol Back tidak menutup activity.
 - **Editor kontrol layar penuh**: tombol “⛶ Atur Kontrol di Layar Penuh” di tab Kontrol/Setting membuka editor satu layar penuh dengan kisi bantu; tombol digeser 1:1 mengikuti jari, tombol terakhir yang digeser tersorot dan ukurannya diatur lewat slider 40–150dp, ada Reset Posisi dan Selesai. Pratinjau kecil di panel tetap tersedia.

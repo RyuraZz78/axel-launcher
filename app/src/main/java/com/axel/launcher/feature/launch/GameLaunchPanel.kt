@@ -49,6 +49,12 @@ fun GameLaunchPanel(
     onAutoPlayConsumed: () -> Unit = {},
     launchSettings: LaunchSettings = LaunchSettings(),
     onBack: (() -> Unit)? = null,
+    /**
+     * Bila diisi, layar game diserahkan ke root (MainActivity) agar seluruh UI
+     * launcher berhenti dikomposisi/dirender selama bermain — lebih ringan.
+     * Tanpa callback ini, GameScreen dirender di tempat seperti sebelumnya.
+     */
+    onStartGame: ((List<String>, Map<String, String>, List<String>) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -259,12 +265,20 @@ fun GameLaunchPanel(
                 extraJvmArgs = instance.extraJvmArgs,
                 renderer = launchSettings.renderer,
             )
-            GameScreen(
-                args = spec.jvmArgs, env = spec.env, warnings = spec.warnings,
-                theme = controlTheme, visibleFeatures = controlFeatures,
-                onExit = { showGame = false; refresh() },
-                modifier = modifier,
-            )
+            val startGame = onStartGame
+            if (startGame != null) {
+                // Serahkan layar game ke root: launcher berhenti dirender saat bermain.
+                LaunchedEffect(Unit) {
+                    startGame(spec.jvmArgs, spec.env, spec.warnings)
+                }
+            } else {
+                GameScreen(
+                    args = spec.jvmArgs, env = spec.env, warnings = spec.warnings,
+                    theme = controlTheme, visibleFeatures = controlFeatures,
+                    onExit = { showGame = false; refresh() },
+                    modifier = modifier,
+                )
+            }
             return
         } else {
             LaunchedEffect(Unit) { message = validation.error }

@@ -48,6 +48,7 @@ import com.axel.launcher.feature.instance.InstanceViewModel
 import com.axel.launcher.feature.instance.CreateInstanceWizard
 import com.axel.launcher.feature.instance.ManageInstanceCard
 import com.axel.launcher.feature.launch.GameLaunchPanel
+import com.axel.launcher.feature.launch.GameScreen
 import com.axel.launcher.feature.music.MusicPlayerController
 import com.axel.launcher.feature.settings.GameSettings
 import com.axel.launcher.feature.settings.LaunchSettings
@@ -80,6 +81,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
+
+/** Sesi game aktif yang dirender sendirian (tanpa UI launcher) saat bermain. */
+private data class ActiveGame(
+    val args: List<String>,
+    val env: Map<String, String>,
+    val warnings: List<String>,
+)
 
 private enum class MainTab(val label: String) {
     INSTANCE("Instance"),
@@ -181,6 +189,8 @@ private fun AxelAppRoot(app: AxelApplication) {
         // Instance yang sedang dibuka panel Mainkan (dipicu tombol PLAY / wizard selesai).
         var launchInstanceId by remember { mutableStateOf<String?>(null) }
         var autoPlayInstanceId by remember { mutableStateOf<String?>(null) }
+        // Saat tidak null: hanya GameScreen yang dikomposisi — UI launcher tidak dirender.
+        var activeGame by remember { mutableStateOf<ActiveGame?>(null) }
 
         val pickBackground = rememberLauncherForActivityResult(
             ActivityResultContracts.OpenDocument()
@@ -206,7 +216,20 @@ private fun AxelAppRoot(app: AxelApplication) {
             GameSettings.save(context, updated)
         }
 
-        Row(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        val game = activeGame
+        if (game != null) {
+            // Fullscreen murni: hanya GameScreen + overlay sentuh; rail, background
+            // dinamis, kartu, dan panel launcher TIDAK dikomposisi/dirender.
+            GameScreen(
+                args = game.args,
+                env = game.env,
+                warnings = game.warnings,
+                theme = overlayTheme,
+                visibleFeatures = overlayFeatures,
+                onExit = { activeGame = null },
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else Row(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
 
             // ── KOLOM 1: rail navigasi kiri (logo AX di Instance, back di tab lain, About di bawah) ──
             Column(
@@ -377,6 +400,7 @@ private fun AxelAppRoot(app: AxelApplication) {
                                             if (autoPlayInstanceId == launchInst.id) autoPlayInstanceId = null
                                         },
                                         launchSettings = launchSettings,
+                                        onStartGame = { a, e, w -> activeGame = ActiveGame(a, e, w) },
                                         onBack = {
                                             launchInstanceId = null
                                             if (autoPlayInstanceId == launchInst.id) autoPlayInstanceId = null

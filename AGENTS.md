@@ -11,7 +11,7 @@ versi, atau keputusan teknis penting.**
   Kotlin + Jetpack Compose. Gaya PojavLauncher, tanpa root, semua perubahan bisa
   dibalik (tidak mengubah file sistem).
 - **Target pengguna**: HP Android 10+ (minSdk 26, targetSdk 28, compileSdk 35).
-- **Versi saat ini**: `0.9.30` (versionCode 41) — lihat `app/build.gradle.kts`.
+- **Versi saat ini**: `0.9.31` (versionCode 42) — lihat `app/build.gradle.kts`.
 - **Fitur utama**: Instance Manager (wizard popup), unduh Minecraft resmi dari
   Mojang (client, assets, libraries, natives), Modrinth (mod & modpack), loader
   resmi Fabric/Quilt/Forge/NeoForge, background dinamis + palet warna, pemutar
@@ -337,6 +337,8 @@ Lokasi data runtime: `filesDir/runtime/` (`jre17/`, `lwjgl-bridge/`,
 - 0.9.21/32: bundel JRE17 juga — assets/pojav-runtime/jre17/ (universal.tar.xz + bin-arm64.tar.xz dari components/jre-new Pojav, Java 17.0.14). installBundledRuntime kini mengekstrak JRE17 ke runtime/jre17 DAN JRE21 ke runtime/jre21 (marker .bundled-pojav-v2), plus helper isJre17Installed; RuntimeManager memilih JRE17 untuk MC yang butuh ≤17 dan JRE21 untuk ≥21. Cek kurung stripper: seimbang.
 
 - 0.9.22/33: fix compile CI 0.9.21 — jre17Dir (tidak ada) diganti jreDir pada ekstraksi JRE17 bawaan.
+
+- 0.9.31/42: saat bermain hanya GameScreen yang dikomposisi — MainActivity menahan sesi game di `activeGame` (ActiveGame args/env/warnings) lewat callback `onStartGame` dari GameLaunchPanel; seluruh UI launcher (rail, kolom profil, kartu, background dinamis) berhenti dirender/dikomposisi selama game jalan, lalu panel Mainkan dipasang ulang & refresh status saat keluar. Fallback tanpa callback tetap merender GameScreen di tempat. Cek statis kurung/string; BELUM dikompilasi/diuji di perangkat.
 
 - 0.9.30/41: game dibuka dalam Dialog layar penuh (menutupi rail/judul launcher, status & nav bar disembunyikan lewat WindowInsetsController, keep screen on, cutout short edges, Back ditelan); editor kontrol layar penuh (tombol Kontrol -> "⛶ Atur Kontrol di Layar Penuh") dengan latar kisi bantu, geser tombol 1:1 di ukuran layar asli, tombol tersorot (selectedFeature) + slider ukuran per tombol 40-150dp, reset posisi, selesai. Cek statis kurung/string; BELUM dikompilasi/diuji di perangkat.
 

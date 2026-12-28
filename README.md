@@ -229,6 +229,10 @@ Ini bagian terpenting — jangan lewati sebelum menulis kode launch.
 ## 0.9.28 — Fix import MojangClient di panel Mainkan
 - Menambahkan import `MojangClient` yang hilang di `GameLaunchPanel.kt` (penyebab gagal kompilasi CI 0.9.27). Audit statis internal: import, tanda tangan fungsi, simbol JNI, dan keseimbangan kurung semua diverifikasi.
 
+## 0.9.43 — Fix kompilasi aplikasi + diagnostik CI
+- Perbaikan kompilasi: `AxelApplication` kini mengimpor `net.kdt.pojavlaunch.ExitActivity` alih-alih memanggil nama penuh (sebelumnya gagal `Unresolved reference 'net'` sehingga build 0.9.41/0.9.42 merah di CI).
+- Workflow CI menampilkan baris error kompilasi sebagai anotasi dan menyimpan `build.log` saat build gagal; APK debug tetap diunggah bila build sukses.
+
 ## 0.9.42 — Sidebar Mod: cari & unduh mod + dependensi
 - **Tab Mod di sidebar** (ikon kotak-plus): cari mod di Modrinth, pilih instance tujuan (Fabric/Quilt/Forge/NeoForge; instance Vanilla ditolak dengan pesan jujur), lalu unduh mod beserta **dependensi wajib** yang cocok dengan versi Minecraft + loader instance.
 - **Resolusi dependensi**: dependensi `required` ditelusuri rekursif (dikunci `version_id` bila kompatibel, fallback versi kompatibel terbaru), duplikat/siklus dicegah, dependensi opsional tidak diunduh otomatis dan dilaporkan, dependensi tanpa versi cocok dicatat sebagai peringatan.

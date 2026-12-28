@@ -14,6 +14,7 @@ import com.axel.launcher.feature.launch.RuntimeManager
 import com.axel.launcher.feature.launch.runtime.PojavRuntimeInstaller
 import com.axel.launcher.feature.minecraft.MojangClient
 import com.axel.launcher.feature.modrinth.ModrinthClient
+import net.kdt.pojavlaunch.ExitActivity
 import okhttp3.OkHttpClient
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
@@ -74,7 +75,7 @@ class AxelApplication : Application() {
         super.onCreate()
         // Context untuk kelas stub Pojav (ExitActivity.showExitMessage dipanggil
         // libpojavexec.so saat JVM berhenti dengan kode != 0).
-        net.kdt.pojavlaunch.ExitActivity.init(applicationContext)
+        ExitActivity.init(applicationContext)
         val root = filesDir
         deviceMemory = MemoryGuard.inspect(this)
         val screenWidthPx = resources.displayMetrics.widthPixels

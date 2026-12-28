@@ -292,7 +292,12 @@ private fun AxelAppRoot(app: AxelApplication) {
                 theme = overlayTheme,
                 visibleFeatures = overlayFeatures,
                 customButtons = overlayCustomButtons,
-                onExit = { activeGame = null },
+                onExit = {
+                    // Kembali ke daftar instance (tanpa menu Mainkan).
+                    activeGame = null
+                    launchInstanceId = null
+                    autoPlayInstanceId = null
+                },
                 modifier = Modifier.fillMaxSize(),
                 musicController = musicController,
             )
@@ -484,6 +489,9 @@ private fun AxelAppRoot(app: AxelApplication) {
                                         controlFeatures = overlayFeatures,
                                         controlCustomButtons = overlayCustomButtons,
                                         autoPlay = autoPlayInstanceId == launchInst.id,
+                                        // Langsung mulai game tanpa menu Mainkan (hanya
+                                        // saat dipicu tombol PLAY / wizard selesai).
+                                        directLaunch = autoPlayInstanceId == launchInst.id,
                                         onAutoPlayConsumed = {
                                             if (autoPlayInstanceId == launchInst.id) autoPlayInstanceId = null
                                         },

@@ -229,6 +229,12 @@ Ini bagian terpenting — jangan lewati sebelum menulis kode launch.
 ## 0.9.28 — Fix import MojangClient di panel Mainkan
 - Menambahkan import `MojangClient` yang hilang di `GameLaunchPanel.kt` (penyebab gagal kompilasi CI 0.9.27). Audit statis internal: import, tanda tangan fungsi, simbol JNI, dan keseimbangan kurung semua diverifikasi.
 
+## 0.9.66 — Kontrol sentuh hanya muncul di dalam game, PLAY langsung main
+- Overlay kontrol (joystick, tombol, hotbar) kini hanya tampil saat **in-game**; di menu/GUI Minecraft kontrol disembunyikan sehingga tombol menu bebas disentuh.
+- Saat keluar dari mode in-game (mis. membuka pause/inventory), semua tombol yang masih tertahan otomatis dilepas agar tidak ada key stuck.
+- **Menu Mainkan dihapus**: menekan PLAY atau selesai membuat instance kini langsung memasang yang kurang lalu membuka game (hanya indikator "Starting Minecraft…"); setelah keluar game kembali ke daftar instance. Bila gagal, tampil pesan error dengan tombol Retry/Back.
+- Catatan jujur: lolos cek statis; kompilasi lewat GitHub Actions dan pengujian di HP tetap diperlukan.
+
 ## 0.9.65 — Resolusi slider 40%–100% fullscreen anti-gepeng, tombol menu tidak terblokir
 - **Resolusi manual diganti slider**: kartu Game Resolution di Setting kini berisi Slider kiri-kanan **40%–100%** dengan label persen dan ukuran render efektif; preset resolusi dan input tinggi manual dihapus. Nilai disimpan sebagai `resolutionPercent`.
 - **Selalu fullscreen dan tidak gepeng**: ukuran render dihitung dari ukuran layar fisik penuh (termasuk area yang biasanya dipotong status/nav bar) lalu lebar & tinggi diskalakan dengan persen yang sama, sehingga rasio aspek selalu mengikuti layar. Surface tetap memenuhi layar penuh; hanya buffer render yang diperkecil.

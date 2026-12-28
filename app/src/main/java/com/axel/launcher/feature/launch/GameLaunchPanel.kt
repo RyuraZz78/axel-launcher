@@ -61,6 +61,13 @@ fun GameLaunchPanel(
     controlFeatures: Set<OverlayFeature> = OverlayFeature.entries.toSet(),
     controlCustomButtons: List<CustomButton> = emptyList(),
     autoPlay: Boolean = false,
+    /**
+     * Langsung jalankan game tanpa menampilkan menu Mainkan: saat false
+     * (default) panel status manual tetap tampil; saat true hanya indikator
+     * "Starting Minecraft…" yang tampil sampai game dibuka, atau kartu error
+     * dengan Retry/Back bila gagal.
+     */
+    directLaunch: Boolean = false,
     onAutoPlayConsumed: () -> Unit = {},
     launchSettings: LaunchSettings = LaunchSettings(),
     onBack: (() -> Unit)? = null,
@@ -385,7 +392,7 @@ fun GameLaunchPanel(
             }
             return
         } else {
-            LaunchedEffect(Unit) { message = validation.error }
+            LaunchedEffect(Unit) { message = validation.error; showGame = false }
         }
     }
 
@@ -393,33 +400,96 @@ fun GameLaunchPanel(
     // autoPlay dari wizard: begitu status terkonfirmasi playable, game dibuka
     // langsung; bila ada yang kurang, panel tetap di tab Mainkan dengan tombol
     // unduh/impor yang belum terpasang (jujur, tidak berpura-pura bisa main).
-    LaunchedEffect(autoPlay, status?.playable, instance?.id) {
+    val wantAutoLaunch = autoPlay || directLaunch
+    LaunchedEffect(wantAutoLaunch, status?.playable, instance?.id) {
         val st = status ?: return@LaunchedEffect
         val inst = instance ?: return@LaunchedEffect
         if (st.playable) {
-            if (autoPlay && !consumedAutoPlay) { showGame = true; consumedAutoPlay = true; onAutoPlayConsumed() }
+            if (wantAutoLaunch && !consumedAutoPlay) { showGame = true; consumedAutoPlay = true; onAutoPlayConsumed() }
             return@LaunchedEffect
         }
         if (st.jvmUsed) {
             // Sesi JVM sudah terpakai: jangan coba-coba buka game atau pasang runtime.
-            if (autoPlay && !consumedAutoPlay) { consumedAutoPlay = true; onAutoPlayConsumed() }
+            if (wantAutoLaunch && !consumedAutoPlay) { consumedAutoPlay = true; onAutoPlayConsumed() }
             return@LaunchedEffect
         }
         if (!autoPreparing && !autoPrepareTried) {
             val runtimeMissing = !st.androidJvmPresent || !st.lwjglBridgePresent || !st.bridgeLibraryLoaded
             val onlyNativesMissing = st.clientJarOk && st.versionJsonOk && st.assetsOk && st.librariesOk && !st.nativesOk
             // Pasang otomatis runtime bawaan walau panel dibuka manual; perbaikan
-            // file Mojang penuh hanya untuk autoPlay atau bila hanya natives kurang.
-            if (runtimeMissing || onlyNativesMissing || (autoPlay && mojangClient != null && !st.mojangFilesComplete)) {
+            // file Mojang penuh hanya untuk autoPlay/directLaunch atau bila hanya natives kurang.
+            if (runtimeMissing || onlyNativesMissing || (wantAutoLaunch && mojangClient != null && !st.mojangFilesComplete)) {
                 autoPrepareRuntime(
-                    openWhenReady = autoPlay,
-                    repairMojang = autoPlay || onlyNativesMissing,
+                    openWhenReady = wantAutoLaunch,
+                    repairMojang = wantAutoLaunch || onlyNativesMissing,
                 )
                 return@LaunchedEffect
             }
         }
-        if (autoPlay && !consumedAutoPlay) { consumedAutoPlay = true; onAutoPlayConsumed() }
+        if (wantAutoLaunch && !consumedAutoPlay) { consumedAutoPlay = true; onAutoPlayConsumed() }
     }
+    // Mode directLaunch: tombol PLAY langsung memulai game tanpa menu Mainkan.
+    // Selama persiapan hanya indikator ringkas yang tampil; bila gagal tampil
+    // kartu error dengan Retry/Back (jujur, tidak berpura-pura bisa main).
+    if (directLaunch && !showGame) {
+        val problemText = message ?: status?.missing()?.takeIf { it.isNotEmpty() }
+            ?.joinToString(", ")?.let { "Still missing: $it" }
+        val hasProblem = !autoPreparing && !checking && problemText != null && status?.playable != true
+        Card(
+            modifier = modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f)
+            ),
+            border = BorderStroke(2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
+        ) {
+            Column(
+                Modifier.fillMaxWidth().padding(18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                if (hasProblem) {
+                    Text(
+                        "Could not start Minecraft",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(problemText ?: "", style = MaterialTheme.typography.bodySmall)
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = {
+                            message = null
+                            autoPrepareTried = false
+                            autoPrepareRuntime(openWhenReady = true, repairMojang = true)
+                        }) { IconLabel(MinimalIconKind.PLAY, "Retry", tint = MaterialTheme.colorScheme.onPrimary) }
+                        if (onBack != null) {
+                            OutlinedButton(onClick = onBack) { Text("Back") }
+                        }
+                    }
+                } else {
+                    CircularProgressIndicator(Modifier.size(36.dp))
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "Starting Minecraft…",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        message ?: "Checking runtime and game files…",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (onBack != null) {
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedButton(onClick = onBack) { Text("Cancel") }
+                    }
+                }
+            }
+        }
+        return
+    }
+
     // Panel dibuka manual (bukan autoPlay): bila file MC lengkap tetapi runtime
     // kurang, pengguna bisa memasangnya otomatis dengan satu tombol di bawah.
 

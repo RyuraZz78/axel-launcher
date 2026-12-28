@@ -344,6 +344,7 @@ private fun GameScreenBody(
 
         // Arah gerak aktif dari joystick/d-pad (keycode GLFW: W A S D).
         val moveKeys = remember { mutableSetOf<Int>() }
+        val pressedOverlayKeys = remember { mutableSetOf<Int>() }
         fun updateMoveKeys(dx: Float, dy: Float) {
             val desired = mutableSetOf<Int>()
             if (dx < -0.35f) desired += 65   // A
@@ -360,6 +361,22 @@ private fun GameScreenBody(
             moveKeys.addAll(desired)
         }
 
+        // Lepas semua tombol yang masih tertahan saat keluar dari mode
+        // in-game (mis. membuka pause/inventory) agar tidak ada key stuck.
+        LaunchedEffect(inGame) {
+            if (!inGame) {
+                pressedOverlayKeys.toList().forEach { code ->
+                    NativeBridge.sendInput(NativeBridge.InputEvent.KEY_UP, code.toFloat(), 0f, 0f)
+                }
+                pressedOverlayKeys.clear()
+                updateMoveKeys(0f, 0f)
+            }
+        }
+
+        // Overlay sentuh hanya tampil saat in-game: di menu/GUI Minecraft
+        // kontrol disembunyikan agar tidak menutupi tombol GUI dan sentuhan
+        // langsung diteruskan ke game.
+        if (inGame) {
         // Overlay sentuh aktif — event diteruskan ke bridge, BUKAN hilang.
         TouchOverlay(
             theme = theme,
@@ -385,6 +402,7 @@ private fun GameScreenBody(
                             else -> null
                         }
                         if (code != null) {
+                            if (pressed) pressedOverlayKeys.add(code) else pressedOverlayKeys.remove(code)
                             NativeBridge.sendInput(
                                 if (pressed) NativeBridge.InputEvent.KEY_DOWN else NativeBridge.InputEvent.KEY_UP,
                                 code.toFloat(), 0f, 0f,
@@ -396,6 +414,7 @@ private fun GameScreenBody(
             customButtons = customButtons,
             onCustomButton = { btn, pressed ->
                 if (btn.keyCode > 0) {
+                    if (pressed) pressedOverlayKeys.add(btn.keyCode) else pressedOverlayKeys.remove(btn.keyCode)
                     NativeBridge.sendInput(
                         if (pressed) NativeBridge.InputEvent.KEY_DOWN else NativeBridge.InputEvent.KEY_UP,
                         btn.keyCode.toFloat(), 0f, 0f,
@@ -414,6 +433,7 @@ private fun GameScreenBody(
             // sentuhan lolos ke tombol Minecraft (Create New World, Cancel, dll).
             hotbarTapEnabled = inGame,
         )
+        }
 
         // Kontrol musik di dalam game: tombol musik di kanan atas membuka panel
         // ganti lagu, putar/jeda, berhenti, geser posisi, dan volume.

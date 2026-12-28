@@ -11,7 +11,7 @@ versi, atau keputusan teknis penting.**
   Kotlin + Jetpack Compose. Gaya PojavLauncher, tanpa root, semua perubahan bisa
   dibalik (tidak mengubah file sistem).
 - **Target pengguna**: HP Android 10+ (minSdk 26, targetSdk 28, compileSdk 35).
-- **Versi saat ini**: `0.9.65` (versionCode 76) — lihat `app/build.gradle.kts`.
+- **Versi saat ini**: `0.9.66` (versionCode 77) — lihat `app/build.gradle.kts`.
 - **Penyimpanan**: file Minecraft + instance disimpan di `Android/data`
   (`getExternalFilesDir(null)`), fallback `filesDir`; runtime JRE/.so tetap di
   `filesDir/runtime` (alasan dlopen). Migrasi sekali jalan dari `filesDir` lama
@@ -347,11 +347,12 @@ Lokasi data runtime: `filesDir/runtime/` (`jre8/`, `jre17/`, `jre21/`, `lwjgl-br
   `glfwstub.windowWidth/Height`, env `AXEL_WINDOW_WIDTH/HEIGHT`, dan
   `SurfaceView.setFixedSize` (surface tetap fullscreen, hanya buffer render
   yang diperkecil). Resolusi hanya diatur di tab Setting.
-- Zona transparan ketuk-hotbar (bawah-tengah, 9 kolom) hanya aktif saat
-  **in-game** (`CallbackBridge.isCursorGrabbed()`; `GameScreen` mem-poll tiap
-  200 ms dan meneruskan `hotbarTapEnabled` ke `TouchOverlay`). Di menu/GUI
-  zona itu tidak dipasang sehingga tidak menelan sentuhan tombol Minecraft di
-  bawah-tengah layar (Create New World, Cancel, dll).
+- Overlay kontrol sentuh (`TouchOverlay`) **hanya ditampilkan saat in-game**:
+  `GameScreen` mem-poll `CallbackBridge.isCursorGrabbed()` tiap 200 ms; di
+  menu/GUI overlay tidak dikomposisi sama sekali sehingga tombol GUI Minecraft
+  bebas disentuh, dan semua key yang masih tertahan dilepas (KEY_UP) saat
+  keluar dari in-game. Zona transparan ketuk-hotbar (bawah-tengah, 9 kolom)
+  juga hanya aktif saat **in-game** (`hotbarTapEnabled = inGame`).
 - AOE dihapus: tidak ada lagi `core/optimal`, `feature/dashboard`, tombol
   "Optimalkan", thermal/performance monitor, atau log `aoe-optimization.log`.
 - Login Microsoft online (v0.9.64, `MicrosoftAuth.kt`) memakai device code
@@ -577,6 +578,8 @@ Lokasi data runtime: `filesDir/runtime/` (`jre8/`, `jre17/`, `jre21/`, `lwjgl-br
 - 0.9.64/75: **Fix login Microsoft + skin ikut ter-update + login Ely.by + hapus tombol Import .zip** - `MicrosoftAuth.kt` diganti ke alur resmi OAuth2 v2 (`login.microsoftonline.com/consumers/oauth2/v2.0/devicecode` + `/token`, client ID publik PrismLauncher `c36a9fb6-4f2a-41ff-90bd-ae7cc92031eb`, scope `XboxLive.SignIn XboxLive.offline_access`), XBL coba `d=` lalu `t=` + header `x-xbl-contract-version: 1`, XSTS header sama, login MC coba `/launcher/login` lalu fallback `/authentication/login_with_xbox`, profil menyimpan `skinUrl`, refresh token ke endpoint v2, tombol Open browser memakai `verificationUriComplete`. `AccountSkinLoader.kt` ditulis ulang: muat langsung dari URL skin (Microsoft/Ely.by), Ely.by `/textures/<nama>`, lookup Mojang, cache per nama+hash URL + `clearCache`; `PlayerSkin` di `MainActivity` memuat ulang saat nama/URL/sumber/akun berubah dan cache dibersihkan saat login/ganti akun/offline. Login **Ely.by** baru (`ElyByAuth.kt`): `authserver.ely.by/auth/authenticate` + dukungan 2FA TOTP, `/auth/refresh`, token saja yang disimpan (prefs `axel_ely_account`, password tidak pernah disimpan), dialog `MicrosoftLoginDialog.kt` diperluas (form Ely.by + panel akun + logout terpisah), akun online saling eksklusif; `ensureAuthlibInjector` mengunduh authlib-injector resmi (verifikasi SHA-256, streaming 64 KB) ke `runtime/authlib-injector/authlib-injector.jar`, `RuntimeManager.buildLaunchSpec` menerima `authlibInjectorJar`/`authlibInjectorServer` dan menambah `-javaagent:<jar>=ely.by`, `GameLaunchPanel` menyiapkan injector sebelum meluncur dan memakai kredensial Ely (`userType=mojang`). Tombol **Import .zip** di tab Instance dihapus beserta `importLauncher` dan import coroutine yang tak terpakai. Cek statis kurung/string seimbang; endpoint authlib-injector & Ely.by dicek langsung; belum dikompilasi/diuji di perangkat sampai CI hijau.
 
 - 0.9.65/76: **Resolusi jadi slider persen 40–100% anti-gepeng + tombol menu tidak terblokir** - `LaunchSettings` mengganti `windowWidth/windowHeight` dengan `resolutionPercent` (default 100, clamp 40..100, prefs `resolutionPercent`; key lama dihapus saat simpan); UI Setting "Game Resolution" kini Slider kiri-kanan 40%–100% + label persen & ukuran render efektif (preset manual & input Height dihapus). `GameSettings.fullscreenResolution(context, percent)` (pengganti `effectiveFullscreenResolution`) memakai ukuran layar fisik penuh `WindowManager.maximumWindowMetrics` (API 30+) / `Display.getRealSize` (API <30) dengan fallback `displayMetrics`, lalu menskalakan lebar & tinggi lanskap dengan persen yang sama (genap, cap proporsional 3840×2160) sehingga rasio selalu sama dengan layar; batas minimum tidak seragam di `applyWindowOptions`/`RuntimeManager`/`GameScreen` dihapus (min 2 px) agar layar kecil pada 40% tidak terdistorsi. `GameLaunchPanel` memakai `fullscreenResolution`. **Fix tombol Create New World / Cancel tidak bisa ditekan**: zona transparan hotbar bawah-tengah di `TouchOverlay` kini punya parameter `hotbarTapEnabled`; `GameScreen` melacak `CallbackBridge.isCursorGrabbed()` tiap 200 ms dan hanya mengaktifkan zona itu saat in-game, sehingga di menu sentuhan lolos ke tombol GUI Minecraft. Cek statis kurung/string seimbang; belum dikompilasi/diuji di perangkat sampai CI hijau.
+
+- 0.9.66/77: **Kontrol sentuh hanya muncul di dalam game + langsung mulai tanpa menu Mainkan** - `GameScreen.kt` membungkus `TouchOverlay` dengan `if (inGame)` sehingga di menu/GUI Minecraft overlay kontrol (joystick, tombol, hotbar zone) tidak tampil dan sentuhan langsung diteruskan ke game; `pressedOverlayKeys` melacak key yang ditekan tombol overlay/kustom dan `LaunchedEffect(inGame)` melepas semua KEY_UP + mereset gerak joystick saat keluar dari mode in-game agar tidak ada key stuck. **Langsung main tanpa menu Mainkan**: `GameLaunchPanel` menerima parameter `directLaunch`; saat tombol PLAY/wizard selesai `MainActivity` mengaktifkannya sehingga panel hanya menampilkan indikator ringkas "Starting Minecraft…" (atau kartu error + Retry/Back bila gagal) dan otomatis memasang runtime/Mojang lalu membuka `GameScreen`; setelah keluar game `launchInstanceId` direset dan pengguna kembali ke daftar instance. Cek statis kurung/string seimbang; belum dikompilasi/diuji di perangkat sampai CI hijau.
 
 ## 9. Alur Update di Folder Lokal
 

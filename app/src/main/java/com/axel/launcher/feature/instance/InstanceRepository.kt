@@ -17,6 +17,8 @@ import java.util.UUID
 class InstanceRepository(
     private val rootDir: File,
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    /** Root file Minecraft bersama (<storageRoot>/minecraft): <versi>/client.jar, assets, libraries. */
+    private val minecraftRoot: File? = null,
 ) {
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
     private val instancesRoot get() = File(rootDir, "instances").apply { mkdirs() }
@@ -69,9 +71,84 @@ class InstanceRepository(
             .also { saveLocked(it) }
     }
 
-    suspend fun delete(id: String) = withContext(io) {
-        instanceDir(id).deleteRecursively()
-        Unit
+    /**
+     * Hapus TOTAL satu instance dari disk: metadata, game/ (mods, saves, config,
+     * resourcepacks, shaderpacks, screenshots, modpacks, logs, tmp), loaderlibs/,
+     * backups/, exports/, dan loader-profile.json. Mengembalikan jumlah byte yang
+     * dibebaskan; melempar error bila masih ada sisa file (tidak pernah diam-diam
+     * menganggap berhasil).
+     */
+    suspend fun delete(id: String): Long = withContext(io) {
+        val target = instanceDir(id)
+        val canonicalRoot = instancesRoot.canonicalFile
+        val canonicalTarget = target.canonicalFile
+        require(canonicalTarget.path.startsWith(canonicalRoot.path + File.separator)) {
+            "Path instance tidak aman untuk dihapus: " + id
+        }
+        val freed = dirSizeSync(target)
+        if (target.exists()) {
+            target.deleteRecursively()
+            if (target.exists()) {
+                // Coba sekali lagi dari bawah ke atas (mis. folder read-only sisa file).
+                target.walkBottomUp().forEach { f -> runCatching { f.setWritable(true); f.delete() } }
+            }
+            check(!target.exists()) {
+                "Sebagian file instance tidak bisa dihapus: " + target.absolutePath
+            }
+        }
+        freed
+    }
+
+    private fun dirSizeSync(dir: File): Long {
+        if (!dir.exists()) return 0L
+        return runCatching {
+            dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        }.getOrDefault(0L)
+    }
+
+    /** Ukuran total folder instance di disk (byte). */
+    suspend fun instanceSizeBytes(id: String): Long = withContext(io) {
+        dirSizeSync(instanceDir(id))
+    }
+
+    /** Instance lain yang memakai versi Minecraft yang sama (selain [excludeId]). */
+    suspend fun otherInstancesUsing(versionId: String, excludeId: String): List<Instance> =
+        list().filter { it.id != excludeId && it.minecraftVersion == versionId }
+
+    /** Ukuran file Minecraft bersama untuk satu versi (client.jar/json/natives + assets/libraries bila diminta). */
+    suspend fun sharedMinecraftSizeBytes(versionId: String, includeGlobal: Boolean): Long = withContext(io) {
+        val root = minecraftRoot ?: return@withContext 0L
+        var total = dirSizeSync(File(root, versionId))
+        if (includeGlobal) {
+            total += dirSizeSync(File(root, "assets"))
+            total += dirSizeSync(File(root, "libraries"))
+        }
+        total
+    }
+
+    /**
+     * Hapus file Minecraft bersama untuk satu versi yang sudah tidak dipakai
+     * instance mana pun: <minecraftRoot>/<versi>/ (client.jar, json, natives).
+     * Bila [includeGlobal] (tidak ada instance lain sama sekali), hapus juga
+     * assets/ dan libraries/. Mengembalikan byte yang dibebaskan.
+     */
+    suspend fun deleteSharedMinecraft(versionId: String, includeGlobal: Boolean): Long = withContext(io) {
+        val root = minecraftRoot ?: return@withContext 0L
+        var freed = 0L
+        val targets = mutableListOf(File(root, versionId))
+        if (includeGlobal) {
+            targets += File(root, "assets")
+            targets += File(root, "libraries")
+        }
+        for (dir in targets) {
+            if (!dir.exists()) continue
+            freed += dirSizeSync(dir)
+            dir.deleteRecursively()
+            if (dir.exists()) {
+                dir.walkBottomUp().forEach { f -> runCatching { f.setWritable(true); f.delete() } }
+            }
+        }
+        freed
     }
 
     private suspend fun update(id: String, transform: (Instance) -> Instance) {

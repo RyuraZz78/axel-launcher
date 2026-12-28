@@ -125,9 +125,9 @@ class AxelApplication : Application() {
                 t.start()
                 runCatching { t.join(1500) }
             }
-            instanceRepository = InstanceRepository(external)
+            instanceRepository = InstanceRepository(external, minecraftRoot = File(external, "minecraft"))
         } else {
-            instanceRepository = InstanceRepository(root)
+            instanceRepository = InstanceRepository(root, minecraftRoot = File(root, "minecraft"))
         }
 
         backgroundSettings = BackgroundSettings(applicationContext)

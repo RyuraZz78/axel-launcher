@@ -229,6 +229,12 @@ Ini bagian terpenting — jangan lewati sebelum menulis kode launch.
 ## 0.9.28 — Fix import MojangClient di panel Mainkan
 - Menambahkan import `MojangClient` yang hilang di `GameLaunchPanel.kt` (penyebab gagal kompilasi CI 0.9.27). Audit statis internal: import, tanda tangan fungsi, simbol JNI, dan keseimbangan kurung semua diverifikasi.
 
+## 0.9.45 — Manage instance dirapikan + hapus benar-benar menghapus data Minecraft
+- **Hapus instance kini benar-benar menghapus**: seluruh folder instance dibersihkan dari disk (mods, saves, config, resourcepacks, shaderpacks, screenshots, modpacks, loaderlibs, backups, exports, metadata) dan error dilaporkan jujur bila masih ada file tersisa. Backup otomatis yang dulu dibuat di dalam folder ikut terhapus dihapus — kini backup **opsional** dan disimpan di `instances/_backups/` sebelum penghapusan.
+- Bila tidak ada instance lain yang memakai versi Minecraft yang sama, dialog hapus menawarkan **menghapus juga file Minecraft bersama** untuk versi itu (client.jar, json, natives; plus assets/libraries jika tidak ada instance lain sama sekali).
+- **Struktur Manage dirapikan**: header dengan pil status, ringkasan RAM/Mod/Ukuran data, lalu seksi berkartu — Konfigurasi Peluncuran, Data & Arsip (hitungan item folder, Duplicate, Backup, Export, Repair), dan Zona Berbahaya.
+- Catatan: lolos cek statis, belum dikompilasi/diuji di perangkat sampai CI hijau.
+
 ## 0.9.44 — Wizard instance: daftar modpack bergambar + loader yang tidak didukung disembunyikan
 - Daftar modpack Modrinth kini menampilkan **ikon + nama + deskripsi** (Coil `AsyncImage`).
 - Pilihan **LOADER** mengikuti versi Minecraft yang dipilih: loader yang tidak punya versi resmi untuk versi MC itu (mis. Fabric untuk MC lama, Forge/NeoForge yang tidak mendukung) **dihapus dari pilihan**; bila loader terpilih jadi tidak didukung, otomatis kembali ke Vanilla. Bila pemeriksaan gagal karena jaringan, opsi tetap tampil dengan catatan jujur.

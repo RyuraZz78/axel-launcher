@@ -11,7 +11,7 @@ versi, atau keputusan teknis penting.**
   Kotlin + Jetpack Compose. Gaya PojavLauncher, tanpa root, semua perubahan bisa
   dibalik (tidak mengubah file sistem).
 - **Target pengguna**: HP Android 10+ (minSdk 26, targetSdk 28, compileSdk 35).
-- **Versi saat ini**: `0.9.58` (versionCode 69) — lihat `app/build.gradle.kts`.
+- **Versi saat ini**: `0.9.59` (versionCode 70) — lihat `app/build.gradle.kts`.
 - **Penyimpanan**: file Minecraft + instance disimpan di `Android/data`
   (`getExternalFilesDir(null)`), fallback `filesDir`; runtime JRE/.so tetap di
   `filesDir/runtime` (alasan dlopen). Migrasi sekali jalan dari `filesDir` lama
@@ -243,9 +243,10 @@ Lokasi data runtime: `filesDir/runtime/` (`jre8/`, `jre17/`, `jre21/`, `lwjgl-br
    di C++ (`nativeStartGame`, `nativeStatus`, `nativeIsJvmUsed`, `nativeSendInput`).
 7. **`GameScreen`**: `SurfaceView` + `TouchOverlay`. Kamera gaya Pojav v3:
    delta jari relatif * sensitivitas (1.4 * 1080/tinggi layar) menggerakkan
-   kursor GLFW lewat TOUCH_MOVE (tanpa TOUCH_DOWN/TOUCH_UP saat drag); tahan
-   300 ms = tahan klik kiri (MOUSE_DOWN/UP 0), ketuk cepat <150 ms = klik kanan
-   (MOUSE_DOWN/UP 1); jumlah jari berubah = lacak ulang tanpa lompatan. Bar
+   kursor GLFW lewat TOUCH_MOVE saja (tanpa TOUCH_DOWN/TOUCH_UP saat drag);
+   ketuk atau tahan layar TIDAK mengklik — klik kiri/kanan hanya lewat tombol
+   kontrol overlay ATTACK (MOUSE_DOWN/UP 0) dan INTERACT (MOUSE_DOWN/UP 1);
+   jumlah jari berubah = lacak ulang tanpa lompatan. Bar
    status/Exit di atas layar DIHAPUS; saat status FINISHED GameScreen otomatis
    memanggil onExit (kembali ke launcher); Back saat JVM berjalan membuka
    konfirmasi keluar paksa. Tombol musik dalam game bisa digeser (posisi
@@ -499,6 +500,8 @@ Lokasi data runtime: `filesDir/runtime/` (`jre8/`, `jre17/`, `jre21/`, `lwjgl-br
 - 0.9.55/66: fix kompilasi CI 0.9.54 — hapus import `androidx.compose.ui.input.key.nativeKeyEvent` di `ControlPanel.kt` (Unresolved reference; `nativeKeyEvent` adalah properti anggota `KeyEvent`, bukan extension). Cek statis kurung/string seimbang; belum dikompilasi/diuji di perangkat sampai CI hijau.
 
 - 0.9.56/67: **Ikon aplikasi baru** — logo "AX" merah di kotak gelap (dari `uploads/untitled.png`) dijadikan ikon launcher: PNG legacy `mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/ic_launcher.png` + `ic_launcher_round.png` (mask lingkaran) + `ic_launcher_foreground.png` (kanvas adaptive 108dp, logo 56dp di tengah), `mipmap-anydpi-v26/ic_launcher.xml` + `ic_launcher_round.xml` (background `@color/ic_launcher_background` #F44336 + foreground), `values/colors.xml`, manifest `android:icon="@mipmap/ic_launcher"` + `android:roundIcon="@mipmap/ic_launcher_round"`; vektor lama `drawable/ic_launcher.xml` dihapus. Cek statis: XML valid, dimensi PNG sesuai; belum dikompilasi/diuji di perangkat sampai CI hijau.
+
+- 0.9.59/70: **Klik kiri/kanan hanya lewat tombol kontrol** — handler kamera `GameScreen.kt` tidak lagi memicu klik dari layar: logika tahan 300 ms (klik kiri) dan ketuk cepat <150 ms (klik kanan) dihapus beserta impor `coroutineScope`/`launch` yang tak terpakai; area kamera hanya mengirim `TOUCH_MOVE` untuk memutar kamera (delta relatif, restart tracking saat jumlah jari berubah). Klik kiri = tombol overlay ATTACK, klik kanan = INTERACT (sama seperti sebelumnya). Cek statis kurung/string seimbang; belum dikompilasi/diuji di perangkat sampai CI hijau.
 
 - 0.9.58/69: **Kamera sentuh gaya Pojav + resolusi fullscreen + tombol musik bisa digeser** — `GameScreen.kt`: handler kamera diganti dari `detectDragGestures` (TOUCH_DOWN/MOVE/UP + klik kiri saat mulai drag) menjadi `awaitEachGesture` dengan delta relatif (sensitivitas 1.4 * 1080/tinggi view), kursor GLFW persisten tak di-clamp, `TOUCH_MOVE` saja saat menggeser, restart tracking tanpa lompatan saat jumlah jari berubah, tahan 300 ms = klik kiri, ketuk cepat <150 ms (gerak ≤9dp) = klik kanan; bar status/Exit atas layar dihapus; `LaunchedEffect(finished)` otomatis `onExit()` saat JVM selesai normal; `BackHandler` mengembalikan ke launcher bila tidak berjalan atau menampilkan konfirmasi keluar paksa saat JVM berjalan; dialog fullscreen memakai `setLayout(MATCH_PARENT, MATCH_PARENT)`. `InGameMusicControls` kini panel `BoxWithConstraints` penuh dengan tombol musik yang bisa digeser (fraction posisi disimpan di `ControlPrefs.loadMusicPillPosition/saveMusicPillPosition`, prefs `axel_touch` key `musicPillX/musicPillY`), tap = buka panel, drag = pindah posisi (clamp ke layar), panel terbuka mengikuti posisi tombol. **Resolusi fullscreen**: `GameSettings.effectiveFullscreenResolution` menghitung ukuran render dari tinggi pilihan Setting + rasio layar perangkat; `GameLaunchPanel` memakainya untuk `applyWindowOptions`, `buildLaunchSpec`, dan env `AXEL_WINDOW_WIDTH/HEIGHT`; `MainActivity` Settings menampilkan render efektif fullscreen dan hanya menerima kustom tinggi (lebar mengikuti rasio layar). `ManageInstanceCard` menghapus field Width/Height (resolusi hanya di Setting; field JSON lama dipertahankan demi kompatibilitas). Cek statis kurung/string seimbang; belum dikompilasi/diuji di perangkat sampai CI hijau.
 

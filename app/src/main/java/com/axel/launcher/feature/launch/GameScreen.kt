@@ -48,9 +48,7 @@ import com.axel.launcher.feature.touchcontrol.TouchOverlay
 import com.axel.launcher.feature.ui.IconLabel
 import com.axel.launcher.feature.ui.MinimalIcon
 import com.axel.launcher.feature.ui.MinimalIconKind
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -63,9 +61,9 @@ import kotlin.math.roundToInt
  *  - Bila lib/native belum ada, startGame mengembalikan pesan BELUM_TERSEDIA
  *    atau melempar — pesan itu DITAMPILKAN apa adanya di atas surface.
  *    Tidak ada layar hitam yang berpura-pura menjadi game.
- *  - Drag di layar (area kamera) menggerakkan kamera dengan delta relatif
- *    gaya Pojav (TOUCH_MOVE, tanpa menekan tombol mouse); tahan 300 ms =
- *    klik kiri, ketuk cepat = klik kanan.
+ *  - Drag di layar (area kamera) hanya menggerakkan kamera dengan delta
+ *    relatif gaya Pojav (TOUCH_MOVE, tanpa menekan tombol mouse). Klik
+ *    kiri/kanan hanya lewat tombol kontrol (Attack/Interact).
  *  - Tombol overlay meneruskan KEY_DOWN/KEY_UP (keycode GLFW) ke bridge.
  * Surface hanya hidup selama composable ini di komposisi; tidak disimpan.
  */
@@ -211,86 +209,42 @@ private fun GameScreenBody(
                 }
             },
             modifier = Modifier.fillMaxSize()
-                // Area kamera gaya Pojav v3: delta jari menggerakkan kursor
-                // GLFW (kamera berputar) tanpa menekan tombol mouse. Tahan
-                // 300 ms = tahan klik kiri; ketuk cepat (<150 ms) = klik kanan.
+                // Area kamera: delta jari relatif menggerakkan kursor GLFW
+                // (kamera berputar). Ketuk atau tahan layar TIDAK mengklik —
+                // klik kiri/kanan hanya lewat tombol kontrol (Attack/Interact).
                 .pointerInput(winW, winH) {
-                    val tapSlop = 9.dp.toPx()
                     var cursorX = 0f
                     var cursorY = 0f
-                    coroutineScope {
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            val sensitivity = 1.4f * (1080f / size.height.coerceAtLeast(1).toFloat())
-                            val downPos = down.position
-                            val downTime = System.currentTimeMillis()
-                            var trackedId = down.id
-                            var lastPos = downPos
-                            var pointerCount = 1
-                            var maxDist = 0f
-                            var leftDown = false
-                            var gestureEnded = false
-                            val longPressJob = launch {
-                                delay(300)
-                                if (!gestureEnded && maxDist <= tapSlop && !leftDown) {
-                                    leftDown = true
-                                    NativeBridge.sendInput(
-                                        NativeBridge.InputEvent.MOUSE_DOWN, 0f, 0f, 0f,
-                                    )
-                                }
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val sensitivity = 1.4f * (1080f / size.height.coerceAtLeast(1).toFloat())
+                        var trackedId = down.id
+                        var lastPos = down.position
+                        var pointerCount = 1
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            if (event.changes.size != pointerCount) {
+                                // Jumlah jari berubah: mulai lacak ulang di
+                                // pointer baru tanpa delta lompatan.
+                                pointerCount = event.changes.size
+                                val next = event.changes.firstOrNull { it.pressed } ?: break
+                                trackedId = next.id
+                                lastPos = next.position
+                                continue
                             }
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                if (event.changes.size != pointerCount) {
-                                    // Jumlah jari berubah: mulai lacak ulang di
-                                    // pointer baru tanpa delta lompatan.
-                                    pointerCount = event.changes.size
-                                    val next = event.changes.firstOrNull { it.pressed }
-                                    if (next == null) {
-                                        gestureEnded = true
-                                        break
-                                    }
-                                    trackedId = next.id
-                                    lastPos = next.position
-                                    maxDist = 0f
-                                    continue
-                                }
-                                val change = event.changes.firstOrNull { it.id == trackedId }
-                                if (change == null || !change.pressed) {
-                                    gestureEnded = true
-                                    break
-                                }
-                                val delta = change.position - lastPos
-                                lastPos = change.position
-                                val dist = (change.position - downPos).getDistance()
-                                if (dist > maxDist) maxDist = dist
-                                if (delta.x != 0f || delta.y != 0f) {
-                                    cursorX += delta.x * sensitivity
-                                    cursorY += delta.y * sensitivity
-                                    NativeBridge.sendInput(
-                                        NativeBridge.InputEvent.TOUCH_MOVE,
-                                        cursorX / winW.toFloat(),
-                                        cursorY / winH.toFloat(),
-                                        0f,
-                                    )
-                                }
-                            }
-                            longPressJob.cancel()
-                            if (leftDown) {
+                            val change = event.changes.firstOrNull { it.id == trackedId }
+                            if (change == null || !change.pressed) break
+                            val delta = change.position - lastPos
+                            lastPos = change.position
+                            if (delta.x != 0f || delta.y != 0f) {
+                                cursorX += delta.x * sensitivity
+                                cursorY += delta.y * sensitivity
                                 NativeBridge.sendInput(
-                                    NativeBridge.InputEvent.MOUSE_UP, 0f, 0f, 0f,
+                                    NativeBridge.InputEvent.TOUCH_MOVE,
+                                    cursorX / winW.toFloat(),
+                                    cursorY / winH.toFloat(),
+                                    0f,
                                 )
-                            } else {
-                                val elapsed = System.currentTimeMillis() - downTime
-                                if (elapsed < 150L && maxDist <= tapSlop) {
-                                    // Ketuk cepat = klik kanan (pakai/interaksi).
-                                    NativeBridge.sendInput(
-                                        NativeBridge.InputEvent.MOUSE_DOWN, 1f, 0f, 0f,
-                                    )
-                                    NativeBridge.sendInput(
-                                        NativeBridge.InputEvent.MOUSE_UP, 1f, 0f, 0f,
-                                    )
-                                }
                             }
                         }
                     }

@@ -229,8 +229,13 @@ Ini bagian terpenting — jangan lewati sebelum menulis kode launch.
 ## 0.9.28 — Fix import MojangClient di panel Mainkan
 - Menambahkan import `MojangClient` yang hilang di `GameLaunchPanel.kt` (penyebab gagal kompilasi CI 0.9.27). Audit statis internal: import, tanda tangan fungsi, simbol JNI, dan keseimbangan kurung semua diverifikasi.
 
+## 0.9.59 — Klik kiri/kanan hanya melalui tombol kontrol
+- Area layar kamera kini hanya memutar kamera; ketuk atau tahan layar tidak lagi mengklik.
+- Klik kiri hanya lewat tombol kontrol **Attack** dan klik kanan hanya lewat **Interact** (bisa diaktifkan/diatur di tab Kontrol).
+- Catatan jujur: perubahan lolos cek statis; kompilasi lewat GitHub Actions dan pengujian di HP tetap diperlukan.
+
 ## 0.9.58 — Kamera sentuh gaya Pojav, resolusi selalu fullscreen, tombol musik bisa digeser
-- Kamera di dalam game kini memakai delta relatif gaya Pojav: menggeser layar memutar kamera tanpa ikut menekan tombol serangan; tahan 300 ms = klik kiri, ketuk cepat = klik kanan.
+- Kamera di dalam game kini memakai delta relatif gaya Pojav: menggeser layar memutar kamera tanpa ikut menekan tombol serangan.
 - Bar status/Exit di bagian atas layar dihapus. Saat game selesai/keluar normal, layar otomatis kembali ke launcher.
 - Resolusi hanya diatur di tab Setting dan selalu fullscreen: tinggi mengikuti pilihan, lebar mengikuti rasio layar perangkat.
 - Tombol musik di dalam game bisa digeser ke posisi mana pun dan posisinya diingat.

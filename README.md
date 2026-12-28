@@ -229,6 +229,9 @@ Ini bagian terpenting — jangan lewati sebelum menulis kode launch.
 ## 0.9.28 — Fix import MojangClient di panel Mainkan
 - Menambahkan import `MojangClient` yang hilang di `GameLaunchPanel.kt` (penyebab gagal kompilasi CI 0.9.27). Audit statis internal: import, tanda tangan fungsi, simbol JNI, dan keseimbangan kurung semua diverifikasi.
 
+## 0.9.55 — Fix kompilasi tombol kustom keybind
+- Menghapus import `nativeKeyEvent` yang tidak valid di `ControlPanel.kt` (properti anggota `KeyEvent`), penyebab gagal kompilasi CI 0.9.54.
+
 ## 0.9.54 — Tombol kustom dengan keybind
 
 - Bagian **Custom buttons (keybind)** di panel Kontrol (tab Kontrol & Setting): `Add button` membuka dialog label (opsional) + keybind.

@@ -17,17 +17,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import coil.compose.AsyncImage
 import com.axel.launcher.core.memory.MemoryGuard
 import com.axel.launcher.feature.launch.ModLoaderClient
-import com.axel.launcher.feature.modrinth.ModSearchHit
-import com.axel.launcher.feature.modrinth.ModrinthClient
 import com.axel.launcher.feature.ui.IconLabel
 import com.axel.launcher.feature.ui.MinimalIcon
 import com.axel.launcher.feature.ui.MinimalIconKind
@@ -44,7 +39,6 @@ import java.io.File
 fun CreateInstanceWizard(
     mojang: MojangClient,
     loaderClient: ModLoaderClient,
-    modrinth: ModrinthClient,
     minecraftRoot: File,
     repo: InstanceRepository,
     onDone: (Instance) -> Unit,
@@ -82,21 +76,6 @@ fun CreateInstanceWizard(
     val notifPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { _ -> }
-    // Bagian Modpack (Modrinth) — pencarian + pilihan; opsional, kosong = tanpa modpack.
-    var modpackQuery by remember { mutableStateOf("") }
-    var modpackResults by remember { mutableStateOf<List<ModSearchHit>>(emptyList()) }
-    var modpackSelected by remember { mutableStateOf<ModSearchHit?>(null) }
-    var modpackLoading by remember { mutableStateOf(false) }
-    var modpackError by remember { mutableStateOf<String?>(null) }
-    fun searchModpacks() {
-        modpackLoading = true; modpackError = null
-        scope.launch {
-            runCatching { modrinth.searchModpacks(modpackQuery, 10) }
-                .onSuccess { r -> modpackResults = r.hits; modpackLoading = false }
-                .onFailure { e -> modpackLoading = false; modpackError = "Failed to search modpacks: " + e.message }
-        }
-    }
-
     fun loadVersions() {
         loadingVersions = true; versionError = null
         scope.launch {
@@ -225,8 +204,6 @@ fun CreateInstanceWizard(
                     releaseTime = mc.releaseTime,
                     loader = loaderChoice,
                     loaderVersion = loaderVer,
-                    modpackProjectId = modpackSelected?.project_id,
-                    modpackTitle = modpackSelected?.title,
                 )
                 installRequest = req
                 localPhase = ""
@@ -240,7 +217,8 @@ fun CreateInstanceWizard(
     }
 
     // Popup tengah layar: form satu layar sesuai struktur menu:
-    // tipe versi (release/beta/dll) -> versi -> loader -> modpack (Modrinth) -> CONFIRM.
+    // tipe versi (release/beta/dll) -> versi -> loader -> CONFIRM.
+    // Modpack punya dialog sendiri (tombol Modpack di tab Instance).
     // Langkah unduh (step 3) tetap ditampilkan di layar yang sama setelah CONFIRM.
     Dialog(
         onDismissRequest = onDismiss,
@@ -383,71 +361,6 @@ fun CreateInstanceWizard(
                 }
                 Spacer(Modifier.height(8.dp))
 
-                // -- 4) MODPACK (Modrinth, opsional) --
-                Text("MODPACK", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface)
-                Spacer(Modifier.height(4.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Source: Modrinth", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.primary)
-                    Spacer(Modifier.width(6.dp))
-                    Text("· instance game/mods", style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Spacer(Modifier.height(4.dp))
-                OutlinedTextField(modpackQuery, { modpackQuery = it }, Modifier.fillMaxWidth(),
-                    label = { Text("Search modpacks (e.g. RLCraft, Better MC)") }, singleLine = true)
-                Spacer(Modifier.height(5.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Button(onClick = { searchModpacks() }, enabled = !modpackLoading) { if (modpackLoading) Text("Searching…") else IconLabel(MinimalIconKind.SEARCH, "Search Modpacks", tint = MaterialTheme.colorScheme.onPrimary) }
-                    if (modpackSelected != null) {
-                        OutlinedButton(onClick = { modpackSelected = null }) { Text("Clear selection") }
-                    }
-                }
-                modpackError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                Spacer(Modifier.height(4.dp))
-                if (modpackResults.isNotEmpty()) {
-                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 168.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        items(modpackResults, key = { it.project_id }) { hit ->
-                            val isSel = modpackSelected?.project_id == hit.project_id
-                            Card(onClick = { modpackSelected = hit }, shape = RoundedCornerShape(10.dp),
-                                border = if (isSel) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
-                                colors = CardDefaults.cardColors(containerColor = if (isSel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.98f))) {
-                                Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    if (!hit.icon_url.isNullOrBlank()) {
-                                        AsyncImage(
-                                            model = hit.icon_url,
-                                            contentDescription = "Icon " + hit.title,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)),
-                                        )
-                                        Spacer(Modifier.width(8.dp))
-                                    }
-                                    Column(Modifier.weight(1f)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            if (isSel) {
-                                                MinimalIcon(
-                                                    MinimalIconKind.CHECK, Modifier.size(14.dp),
-                                                    MaterialTheme.colorScheme.onPrimaryContainer,
-                                                )
-                                                Spacer(Modifier.width(4.dp))
-                                            }
-                                            Text(hit.title,
-                                                style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold,
-                                                color = if (isSel) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
-                                        }
-                                        Text(hit.description.replace("\n", " ").take(160),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = if (isSel) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 2)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-
                 // -- Nama & konfigurasi (ringkas, sebelum CONFIRM) --
                 OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Instance name") },
                     placeholder = { Text("e.g. Fabric 1.21.4") }, singleLine = true)
@@ -456,8 +369,7 @@ fun CreateInstanceWizard(
 
                 // -- RINGKASAN + CONFIRM --
                 Text("Summary: " + (selected?.id ?: "no version selected") + " · " + loaderChoice.name +
-                    (loaderVersionSelected?.let { " " + it } ?: "") +
-                    (modpackSelected?.let { " · modpack: " + it.title } ?: " · no modpack"),
+                    (loaderVersionSelected?.let { " " + it } ?: ""),
                     style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.height(5.dp))
                 Button(onClick = { startInstall() },
@@ -502,7 +414,7 @@ fun CreateInstanceWizard(
                     }
                     OutlinedButton(onClick = onDismiss) { Text("Close") }
                 }
-                Text("Downloads run in the background (progress notification) — you may close the popup or minimize the app. Cancelling keeps .part files so downloads can resume (HTTP Range). Modpack .mrpack files are saved to game/modpacks/ for manual extraction.",
+                Text("Downloads run in the background (progress notification) — you may close the popup or minimize the app. Cancelling keeps .part files so downloads can resume (HTTP Range).",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             }

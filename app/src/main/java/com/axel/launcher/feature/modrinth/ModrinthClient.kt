@@ -2,6 +2,8 @@ package com.axel.launcher.feature.modrinth
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
@@ -13,22 +15,46 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.URLEncoder
 import java.security.MessageDigest
+import java.util.zip.ZipFile
 
 // ---- DTO Modrinth API v2 (subset yang dipakai UI) ----
 @Serializable data class ModSearchHit(val project_id: String, val title: String,
-    val description: String = "", val icon_url: String? = null, val downloads: Long = 0)
+    val description: String = "", val icon_url: String? = null, val downloads: Long = 0,
+    val author: String = "", val categories: List<String> = emptyList(),
+    val versions: List<String> = emptyList())
 @Serializable data class ModSearchResponse(val hits: List<ModSearchHit> = emptyList(), val total_hits: Int = 0)
 @Serializable data class ModFile(val filename: String, val url: String, val size: Long = 0,
     val hashes: Map<String, String> = emptyMap(), val primary: Boolean = false)
 @Serializable data class ModDependency(val version_id: String? = null,
     val project_id: String? = null, val dependency_type: String? = null)
 @Serializable data class ModVersion(val id: String, val project_id: String? = null, val name: String = "",
-    val version_number: String = "", val game_versions: List<String> = emptyList(),
+    val version_number: String = "", val version_type: String = "",
+    val date_published: String = "", val downloads: Long = 0,
+    val game_versions: List<String> = emptyList(),
     val loaders: List<String> = emptyList(), val files: List<ModFile> = emptyList(),
     val dependencies: List<ModDependency> = emptyList())
 @Serializable data class ModProject(val id: String, val slug: String = "", val title: String = "",
     val description: String = "", val icon_url: String? = null, val project_type: String = "",
     val downloads: Long = 0)
+
+// ---- Format .mrpack Modrinth (modrinth.index.json) ----
+@Serializable data class MrpackEnv(val client: String = "required", val server: String = "required")
+@Serializable data class MrpackFile(
+    val path: String,
+    val hashes: Map<String, String> = emptyMap(),
+    val env: MrpackEnv = MrpackEnv(),
+    val downloads: List<String> = emptyList(),
+    val fileSize: Long = 0,
+)
+@Serializable data class MrpackIndex(
+    val formatVersion: Int = 1,
+    val game: String = "minecraft",
+    val versionId: String = "",
+    val name: String = "",
+    val summary: String = "",
+    val files: List<MrpackFile> = emptyList(),
+    val dependencies: Map<String, String> = emptyMap(),
+)
 
 /** Satu file mod yang siap diunduh (mod utama atau dependensi wajib). */
 data class ResolvedModFile(
@@ -75,18 +101,53 @@ class ModrinthClient(
         }
     }
 
-    /** Cari modpack (project_type:modpack) di Modrinth untuk dipilih di wizard. */
-    suspend fun searchModpacks(query: String, limit: Int = 10): ModSearchResponse =
-        withContext(io) {
-            val q = URLEncoder.encode(query, "UTF-8")
-            val facets = URLEncoder.encode("[[\"project_type:modpack\"]]", "UTF-8")
-            val url = "https://api.modrinth.com/v2/search?query=$q&limit=$limit&offset=0&facets=$facets"
-            val req = Request.Builder().url(url).header("User-Agent", userAgent).get().build()
-            http.newCall(req).execute().use { resp ->
-                check(resp.isSuccessful) { "Modpack search HTTP ${resp.code}" }
-                json.decodeFromString<ModSearchResponse>(resp.body?.string() ?: error("Empty body"))
-            }
+    /**
+     * Cari modpack (project_type:modpack) di Modrinth. Bisa difilter versi
+     * Minecraft ([gameVersion]) dan mod loader ([loader]: fabric/quilt/forge/neoforge).
+     * Query kosong diurutkan berdasarkan jumlah unduhan; query terisi berdasarkan relevansi.
+     */
+    suspend fun searchModpacks(
+        query: String, limit: Int = 20, offset: Int = 0,
+        gameVersion: String? = null, loader: String? = null,
+    ): ModSearchResponse = withContext(io) {
+        val q = URLEncoder.encode(query.trim(), "UTF-8")
+        val parts = mutableListOf("[\"project_type:modpack\"]")
+        if (!gameVersion.isNullOrBlank()) parts += "[\"versions:" + gameVersion.trim() + "\"]"
+        if (!loader.isNullOrBlank()) parts += "[\"categories:" + loader.trim().lowercase() + "\"]"
+        val facets = URLEncoder.encode(parts.joinToString(",", "[", "]"), "UTF-8")
+        val index = if (query.isBlank()) "downloads" else "relevance"
+        val url = "https://api.modrinth.com/v2/search?query=$q&limit=$limit&offset=$offset&index=$index&facets=$facets"
+        val req = Request.Builder().url(url).header("User-Agent", userAgent).get().build()
+        http.newCall(req).execute().use { resp ->
+            check(resp.isSuccessful) { "Modpack search HTTP ${resp.code}" }
+            json.decodeFromString<ModSearchResponse>(resp.body?.string() ?: error("Empty body"))
         }
+    }
+
+    /** Semua versi yang dipublikasikan untuk sebuah project (dipakai pemilih versi modpack). */
+    suspend fun projectVersions(projectId: String): List<ModVersion> = withContext(io) {
+        val url = "https://api.modrinth.com/v2/project/" + URLEncoder.encode(projectId, "UTF-8") + "/version"
+        val req = Request.Builder().url(url).header("User-Agent", userAgent).get().build()
+        http.newCall(req).execute().use { resp ->
+            check(resp.isSuccessful) { "Modrinth project versions HTTP ${resp.code}" }
+            json.decodeFromString<List<ModVersion>>(resp.body?.string() ?: error("Empty body"))
+        }
+    }
+
+    /**
+     * Unduh file .mrpack dari versi modpack TERTENTU (dipilih pengguna di dialog
+     * Modpack) ke [destDir]. Mengembalikan file tujuan.
+     */
+    suspend fun downloadModpackVersionFile(
+        versionId: String, destDir: File, onProgress: (Float) -> Unit = {},
+    ): File = withContext(io) {
+        val version = versionById(versionId)
+        val file = version.files.firstOrNull { it.filename.endsWith(".mrpack", true) }
+            ?: version.files.firstOrNull()
+            ?: error("Modpack version has no downloadable file")
+        destDir.mkdirs()
+        downloadTo(file, File(destDir, file.filename), onProgress)
+    }
 
     /**
      * Unduh file .mrpack modpack TERBARU yang kompatibel (game version + loader)
@@ -248,6 +309,7 @@ class ModrinthClient(
      */
     suspend fun downloadTo(file: ModFile, dest: File, onProgress: (Float) -> Unit = {}): File =
         withContext(io) {
+            dest.parentFile?.mkdirs()
             val part = File(dest.parentFile, dest.name + ".part")
             val req = Request.Builder().url(file.url).header("User-Agent", userAgent).get().build()
             http.newCall(req).execute().use { resp ->
@@ -258,6 +320,7 @@ class ModrinthClient(
                     FileOutputStream(part).use { out ->
                         val buf = ByteArray(64 * 1024); var done = 0L; var lastPct = -1
                         while (true) {
+                            currentCoroutineContext().ensureActive()
                             val n = input.read(buf); if (n < 0) break
                             out.write(buf, 0, n); done += n
                             if (total > 0) {
@@ -277,6 +340,100 @@ class ModrinthClient(
             check(part.renameTo(dest)) { "Failed to install ${file.filename}" }
             dest
         }
+
+    /**
+     * Pasang isi file .mrpack Modrinth ke folder game instance:
+     *  1) baca modrinth.index.json (formatVersion 1);
+     *  2) unduh setiap file klien (mods/, resourcepacks/, config/, dll.) ke
+     *     path masing-masing secara streaming + verifikasi SHA-1, lewati yang
+     *     sudah ada dengan ukuran sama;
+     *  3) salin folder overrides/ dan client-overrides/ ke folder game.
+     * Path berbahaya (.., absolut, di luar folder game) ditolak. Mengembalikan
+     * jumlah file dari daftar index yang diunduh.
+     */
+    suspend fun installMrpack(
+        mrpackFile: File, gameDir: File,
+        onProgress: (Int, Int, String) -> Unit = { _, _, _ -> },
+    ): Int = withContext(io) {
+        val root = gameDir.canonicalFile
+        if (!root.exists() && !root.mkdirs()) error("Cannot create instance game folder")
+        fun safeDest(relRaw: String): File {
+            val rel = relRaw.replace('\\', '/').trimStart('/')
+            require(rel.isNotBlank() && !rel.contains("..")) { "Unsafe path in modpack: " + relRaw }
+            val dest = File(root, rel).canonicalFile
+            require(dest.path.startsWith(root.path + File.separator)) { "Unsafe path in modpack: " + relRaw }
+            return dest
+        }
+        var downloaded = 0
+        ZipFile(mrpackFile).use { zip ->
+            val indexEntry = zip.getEntry("modrinth.index.json")
+                ?: error("Not a Modrinth modpack (.mrpack): modrinth.index.json is missing")
+            val indexText = zip.getInputStream(indexEntry).buffered().use { inp ->
+                inp.readBytes().toString(Charsets.UTF_8) // index kecil (JSON daftar file) — aman di memori
+            }
+            val index = json.decodeFromString<MrpackIndex>(indexText)
+            if (!index.game.equals("minecraft", ignoreCase = true)) {
+                error("Unsupported modpack game: " + index.game)
+            }
+            // File yang hanya untuk server (env.client = unsupported) dilewati.
+            val clientFiles = index.files.filter { !it.env.client.equals("unsupported", ignoreCase = true) }
+            val total = clientFiles.size
+            for ((i, f) in clientFiles.withIndex()) {
+                currentCoroutineContext().ensureActive()
+                val dest = safeDest(f.path)
+                onProgress(i, total, f.path)
+                if (dest.isFile && dest.length() > 0 && (f.fileSize <= 0 || dest.length() == f.fileSize)) continue
+                val url = f.downloads.firstOrNull() ?: error("No download URL for " + f.path)
+                val part = File(dest.parentFile, dest.name + ".part").apply { parentFile?.mkdirs() }
+                val req = Request.Builder().url(url).header("User-Agent", userAgent).get().build()
+                http.newCall(req).execute().use { resp ->
+                    check(resp.isSuccessful) { "Modpack file HTTP ${resp.code}: " + f.path }
+                    val body = resp.body ?: error("Empty body for " + f.path)
+                    BufferedInputStream(body.byteStream(), 64 * 1024).use { input ->
+                        FileOutputStream(part).use { out ->
+                            val buf = ByteArray(64 * 1024)
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val n = input.read(buf); if (n < 0) break
+                                out.write(buf, 0, n)
+                            }
+                        }
+                    }
+                }
+                f.hashes["sha1"]?.let { expected ->
+                    val actual = sha1Hex(part)
+                    if (!actual.equals(expected, ignoreCase = true)) {
+                        part.delete()
+                        error("SHA-1 mismatch for " + f.path)
+                    }
+                }
+                if (dest.exists()) dest.delete()
+                check(part.renameTo(dest)) { "Failed to install modpack file " + f.path }
+                downloaded++
+            }
+            // Overrides (konfigurasi, resourcepack, dll.) disalin streaming ke folder game.
+            val names = java.util.Collections.list(zip.entries()).map { it.name }
+            for (entryName in names) {
+                val prefix = when {
+                    entryName.startsWith("overrides/") -> "overrides/"
+                    entryName.startsWith("client-overrides/") -> "client-overrides/"
+                    else -> null
+                } ?: continue
+                if (entryName.endsWith("/")) continue
+                val e = zip.getEntry(entryName) ?: continue
+                val rel = entryName.removePrefix(prefix)
+                val dest = runCatching { safeDest(rel) }.getOrNull() ?: continue
+                currentCoroutineContext().ensureActive()
+                onProgress(total, total, "overrides/" + rel)
+                dest.parentFile?.mkdirs()
+                zip.getInputStream(e).buffered(64 * 1024).use { inp ->
+                    FileOutputStream(dest).use { out -> inp.copyTo(out, 64 * 1024) }
+                }
+            }
+        }
+        onProgress(0, 0, "done")
+        downloaded
+    }
 
     private fun sha1Hex(file: File): String {
         val md = MessageDigest.getInstance("SHA-1")

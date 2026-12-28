@@ -56,6 +56,7 @@ import com.axel.launcher.feature.instance.ManageInstanceCard
 import com.axel.launcher.feature.launch.GameLaunchPanel
 import com.axel.launcher.feature.launch.GameScreen
 import com.axel.launcher.feature.modrinth.ModBrowserPanel
+import com.axel.launcher.feature.modrinth.ModpackDialog
 import com.axel.launcher.feature.music.MusicPlayerController
 import com.axel.launcher.feature.settings.GameSettings
 import com.axel.launcher.feature.settings.LaunchSettings
@@ -893,6 +894,7 @@ private fun AxelHome(
     onCreated: (com.axel.launcher.feature.instance.Instance) -> Unit = {},
 ) {
     var showCreate by remember { mutableStateOf(false) }
+    var showModpack by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -920,7 +922,19 @@ private fun AxelHome(
     Scaffold(
         containerColor = Color.Transparent,
         floatingActionButton = {
-            FloatingActionButton(onClick = { showCreate = !showCreate }) { MinimalIcon(MinimalIconKind.PLUS, Modifier.size(24.dp), MaterialTheme.colorScheme.onPrimaryContainer) }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ExtendedFloatingActionButton(
+                    onClick = { showModpack = true; showCreate = false },
+                    icon = { MinimalIcon(MinimalIconKind.PACKAGE, Modifier.size(20.dp), MaterialTheme.colorScheme.onPrimaryContainer) },
+                    text = { Text("Modpack", fontWeight = FontWeight.Bold) },
+                )
+                FloatingActionButton(onClick = { showCreate = !showCreate; if (showCreate) showModpack = false }) {
+                    MinimalIcon(MinimalIconKind.PLUS, Modifier.size(24.dp), MaterialTheme.colorScheme.onPrimaryContainer)
+                }
+            }
         },
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
@@ -938,14 +952,21 @@ private fun AxelHome(
             if (showCreate) {
                 CreateInstanceWizard(
                     mojang = mojangClient, loaderClient = modLoaderClient,
-                    modrinth = modrinthClient,
                     minecraftRoot = minecraftRoot, repo = repo,
                     onDone = { inst -> vm.select(inst.id); vm.refresh(); showCreate = false; onCreated(inst) },
                     onDismiss = { showCreate = false; vm.refresh() },
                 )
             }
+            if (showModpack) {
+                ModpackDialog(
+                    mojang = mojangClient, loaderClient = modLoaderClient,
+                    modrinth = modrinthClient, repo = repo,
+                    onDone = { inst -> vm.select(inst.id); vm.refresh(); showModpack = false; onCreated(inst) },
+                    onDismiss = { showModpack = false; vm.refresh() },
+                )
+            }
             if (state.instances.isEmpty() && !state.loading) {
-                Text("No instances yet. Tap + to open the creation wizard (official Mojang version + loader, downloads are real).",
+                Text("No instances yet. Tap + to create an instance (official Mojang version + loader) or Modpack to install a Modrinth modpack.",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
             } else {
                 LazyVerticalGrid(

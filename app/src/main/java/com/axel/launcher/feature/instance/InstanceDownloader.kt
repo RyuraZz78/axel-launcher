@@ -26,6 +26,8 @@ data class InstallRequest(
     val loaderVersion: String? = null,
     val modpackProjectId: String? = null,
     val modpackTitle: String? = null,
+    /** Versi modpack Modrinth yang dipilih pengguna (null = versi terbaru yang cocok). */
+    val modpackVersionId: String? = null,
 )
 
 /** Status unduhan/pemasangan yang diamati UI (wizard) dan service notifikasi. */
@@ -124,13 +126,46 @@ object InstanceDownloader {
                     val title = request.modpackTitle ?: packId
                     update { it.copy(phase = "Downloading modpack " + title + " (.mrpack)…", progress = -1f) }
                     val packDir = File(repo.gameDir(inst.id), "modpacks").apply { mkdirs() }
-                    modrinth.downloadLatestModpackFile(packId, entry.id, request.loader.name.lowercase(), packDir) { p ->
-                        update {
-                            it.copy(
-                                progress = p,
-                                phase = "Modpack " + title + ": " + if (p >= 0f) (p * 100).toInt().toString() + "%" else "…",
-                            )
+                    val packFile = if (!request.modpackVersionId.isNullOrBlank()) {
+                        modrinth.downloadModpackVersionFile(request.modpackVersionId, packDir) { p ->
+                            update {
+                                it.copy(
+                                    progress = p,
+                                    phase = "Modpack " + title + ": " + if (p >= 0f) (p * 100).toInt().toString() + "%" else "…",
+                                )
+                            }
                         }
+                    } else {
+                        modrinth.downloadLatestModpackFile(packId, entry.id, request.loader.name.lowercase(), packDir) { p ->
+                            update {
+                                it.copy(
+                                    progress = p,
+                                    phase = "Modpack " + title + ": " + if (p >= 0f) (p * 100).toInt().toString() + "%" else "…",
+                                )
+                            }
+                        }
+                    }
+                    // Pasang isi .mrpack: unduh semua file klien (mods, resourcepacks,
+                    // config, dll.) + salin overrides ke folder game instance.
+                    update { it.copy(phase = "Installing modpack " + title + " (mods + overrides)…", progress = -1f) }
+                    val gameDir = repo.gameDir(inst.id)
+                    val installed = modrinth.installMrpack(packFile, gameDir) { done, total, label ->
+                        if (total > 0) {
+                            update {
+                                it.copy(
+                                    progress = done.toFloat() / total,
+                                    phase = "Modpack " + title + ": " + (done + 1).coerceAtMost(total) + "/" + total + " — " + label,
+                                )
+                            }
+                        } else {
+                            update { it.copy(phase = "Modpack " + title + ": " + label, progress = -1f) }
+                        }
+                    }
+                    update {
+                        it.copy(
+                            phase = "Modpack " + title + " installed (" + installed + " files + overrides).",
+                            progress = 1f,
+                        )
                     }
                 }
                 repo.setStatus(inst.id, InstanceStatus.TERPASANG)

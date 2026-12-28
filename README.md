@@ -229,6 +229,14 @@ Ini bagian terpenting — jangan lewati sebelum menulis kode launch.
 ## 0.9.28 — Fix import MojangClient di panel Mainkan
 - Menambahkan import `MojangClient` yang hilang di `GameLaunchPanel.kt` (penyebab gagal kompilasi CI 0.9.27). Audit statis internal: import, tanda tangan fungsi, simbol JNI, dan keseimbangan kurung semua diverifikasi.
 
+## 0.9.50 — Modpack jadi tombol sendiri + pilih versi & modloader
+
+- **Tombol Modpack di tab Instance**: di sebelah tombol **+** kini ada tombol **Modpack** (ExtendedFAB ikon paket). Wizard New Instance kembali fokus membuat instance vanilla/loader; seluruh alur Modpack pindah ke dialog khusus `ModpackDialog.kt`.
+- **Jelajah modpack Modrinth**: pencarian, filter loader (Any/Fabric/Quilt/Forge/NeoForge), filter versi Minecraft dari manifest resmi Mojang, daftar teratas berdasarkan unduhan, kartu dengan ikon/penulis/deskripsi/chip loader & versi MC/jumlah unduhan, dan tombol **Load more**.
+- **Pilih versi, versi Minecraft, dan modloader**: setelah memilih modpack, pilih versi modpack (bisa difilter versi MC + loader), lalu pilih versi Minecraft yang didukung versi tersebut, lalu modloader (Fabric/Quilt/Forge/NeoForge; Fabric diutamakan) beserta versi loader yang cocok (terbaru sebagai default). Ringkasan menampilkan pilihan sebelum **Install Modpack**.
+- **`.mrpack` benar-benar dipasang**: `modrinth.index.json` dibaca, file client diunduh streaming dengan verifikasi SHA-1 + resume `.part`, file yang sudah ada dengan ukuran sama dilewati, lalu `overrides/` dan `client-overrides/` disalin ke folder game instance (path traversal ditolak). Versi modpack yang dipilih dipakai persis lewat `downloadModpackVersionFile`.
+- Catatan jujur: perubahan lolos cek statis (kurung/string seimbang), belum dikompilasi/diuji di perangkat sampai CI hijau.
+
 ## 0.9.49 — JRE8 offline, fix Fabric, dan log crash yang dapat disalin
 
 - **JRE8 dibundel offline**: arsip JRE8 arm64 (AngelAuraMC, Java 8u482) kini ikut di dalam APK di `assets/pojav-runtime/jre8/arm64.tar.xz` dan diekstrak otomatis ke `runtime/jre8/` bersama JRE17/JRE21 dan bridge Pojav (marker runtime dinaikkan ke `.bundled-pojav-v3`). Perangkat arm64 tidak perlu internet untuk semua JRE; ABI lain tetap memakai unduhan otomatis.

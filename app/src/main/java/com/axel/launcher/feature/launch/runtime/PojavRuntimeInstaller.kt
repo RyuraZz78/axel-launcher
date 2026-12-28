@@ -131,13 +131,18 @@ class PojavRuntimeInstaller(
     val jre21Marker: File get() = File(jre21Dir, ".axel-jre21-installed")
     val lwjglDir: File get() = File(runtimeRoot, "lwjgl-bridge")
 
-    /** True bila bridge + JRE17/JRE21 bawaan (dari APK Pojav di assets/) perlu diinstall. */
-    fun bundledRuntimeMarker(): File = File(runtimeRoot, ".bundled-pojav-v2")
+    /**
+     * True bila bridge + JRE8/JRE17/JRE21 bawaan (dari assets/pojav-runtime/) perlu
+     * diinstall. Marker dinaikkan ke v3 karena paket JRE8 offline ikut dibundel.
+     */
+    fun bundledRuntimeMarker(): File = File(runtimeRoot, ".bundled-pojav-v3")
 
     /**
      * Pasang runtime bawaan dari assets/pojav-runtime/ (hasil ekstrak
      * PojavLauncher.apk resmi "gladiolus" yang diberikan pengguna):
-     * bridge arm64-v8a + lwjgl-glfw-classes.jar + JRE21 (universal + bin-arm64).
+     * bridge arm64-v8a + lwjgl-glfw-classes.jar + JRE21 (universal + bin-arm64)
+     * + JRE17 (universal + bin-arm64) + JRE8 arm64 (arsip AngelAuraMC).
+     * Semua JRE tersedia offline untuk perangkat arm64 — tidak perlu internet.
      * Hanya dijalankan bila marker belum ada. Streaming per file.
      * Mengembalikan jumlah file yang dipasang (0 bila sudah terpasang).
      */
@@ -194,10 +199,17 @@ class PojavRuntimeInstaller(
                 FileOutputStream(bin17).use { out -> inp.copyTo(out, 64 * 1024) }
             }
             extractTarXz(bin17, jreDir); bin17.delete()
+            // JRE8 (arsip AngelAuraMC, untuk MC <= 1.16.5 seperti 1.12):
+            // dibundel offline agar tidak perlu unduh dari internet.
+            val tmp8 = File(runtimeRoot, "jre8/arm64.tar.xz.tmp").apply { parentFile?.mkdirs() }
+            assets.open("pojav-runtime/jre8/arm64.tar.xz").buffered(64 * 1024).use { inp ->
+                FileOutputStream(tmp8).use { out -> inp.copyTo(out, 64 * 1024) }
+            }
+            extractTarXz(tmp8, jre8Dir); tmp8.delete()
         } catch (e: Exception) {
             Log.w("AxelPojav", "installBundledRuntime failed: $e")
             // Jangan tulis marker: percobaan berikutnya (autoPrepare / unduh manual) masih bisa.
-            if (isPojavBridgeInstalled() && isJre21Installed() && isJre17Installed()) {
+            if (isPojavBridgeInstalled() && isJre21Installed() && isJre17Installed() && isJre8Installed()) {
                 marker.writeText("partial:" + System.currentTimeMillis())
                 return@withContext count
             }

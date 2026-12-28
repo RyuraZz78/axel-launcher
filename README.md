@@ -154,11 +154,10 @@ Ini bagian terpenting — jangan lewati sebelum menulis kode launch.
      `libpojavexec.so`; stdout/stderr JVM masuk logcat `AxelJvm` dan
      `<gameDir>/logs/axel-jvm.log`.
    Yang belum ada di repo ini: uji di perangkat nyata (build lewat GitHub
-   Actions, diuji di HP pengguna). Runtime bawaan berisi JRE17 (untuk
-   MC ≤ 1.20.4) dan JRE21 (untuk MC ≥ 1.20.5), hanya arm64-v8a. JRE8
-   (untuk MC ≤ 1.16.5 seperti 1.12) diunduh otomatis dari rilis
-   AngelAuraMC `download_jre8` sesuai ABI (rilis JRE8 repo Pojav lama
-   berisi library iOS/macOS `.dylib`, bukan Android).
+   Actions, diuji di HP pengguna). Runtime bawaan berisi JRE8 (untuk
+   MC ≤ 1.16.5), JRE17 (untuk MC ≤ 1.20.4), dan JRE21 (untuk MC ≥ 1.20.5),
+   semuanya offline untuk arm64-v8a (JRE8 dari arsip AngelAuraMC
+   `download_jre8`; ABI lain tetap mengunduh otomatis dari rilis resmi).
 2. **Performa & kompatibilitas rendahan.** Banyak mod/loader berat,
    shader, dan versi MC terbaru tidak akan jalan mulus di HP low-end;
    beberapa tidak jalan sama sekali (butuh OpenGL 3.2+/4.x murni,
@@ -229,6 +228,14 @@ Ini bagian terpenting — jangan lewati sebelum menulis kode launch.
 
 ## 0.9.28 — Fix import MojangClient di panel Mainkan
 - Menambahkan import `MojangClient` yang hilang di `GameLaunchPanel.kt` (penyebab gagal kompilasi CI 0.9.27). Audit statis internal: import, tanda tangan fungsi, simbol JNI, dan keseimbangan kurung semua diverifikasi.
+
+## 0.9.49 — JRE8 offline, fix Fabric, dan log crash yang dapat disalin
+
+- **JRE8 dibundel offline**: arsip JRE8 arm64 (AngelAuraMC, Java 8u482) kini ikut di dalam APK di `assets/pojav-runtime/jre8/arm64.tar.xz` dan diekstrak otomatis ke `runtime/jre8/` bersama JRE17/JRE21 dan bridge Pojav (marker runtime dinaikkan ke `.bundled-pojav-v3`). Perangkat arm64 tidak perlu internet untuk semua JRE; ABI lain tetap memakai unduhan otomatis.
+- **Fix crash Minecraft 1.20 + Fabric**: jar mod di `game/mods` tidak lagi dimasukkan ke classpath JVM saat instance memakai loader — Fabric/Quilt/Forge/NeoForge kini membaca sendiri folder `game/mods` dan me-remap/menyisipkan mod lewat Knot/Mixin (sebelumnya mod dimuat mentah oleh app classloader tanpa remapping sehingga game keluar sendiri). Peringatan jujur ditambahkan untuk Forge/NeoForge (prosesor installer tidak dijalankan di Android).
+- **Paritas peluncuran Pojav**: library utama `org.lwjgl*` Mojang ikut classpath setelah `lwjgl-glfw-classes.jar` (fork Pojav tetap paling depan), opsi JVM `-Djna.tmpdir`, `-Dorg.lwjgl.system.SharedLibraryExtractPath`, `-Dio.netty.native.workdir`, `-Dminecraft.launcher.brand/version` ditambahkan, dan argumen `--clientId` / `--xuid` diteruskan.
+- **Log crash yang dapat disalin**: setiap kegagalan peluncuran/JVM menulis laporan crash berisi waktu, kode keluar/alasan, dan ekor `axel-jvm.log` ke `<gameDir>/logs/axel-crash.txt` (native) atau `<storage>/logs/axel-last-exit.txt` (exit hook). Panel Mainkan menampilkan kartu **Last game crash log** dengan tombol **Copy log** dan **Dismiss**.
+- Catatan jujur: perubahan lolos cek statis (kurung/string seimbang), belum dikompilasi/diuji di perangkat sampai CI hijau. Bila 1.20 masih keluar, tempel isi **Copy log** agar penyebabnya terlihat.
 
 ## 0.9.48 — Fix Minecraft 1.12 keluar sendiri & ukuran instance 0.0 MB
 

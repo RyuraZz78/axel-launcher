@@ -37,6 +37,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -254,6 +255,44 @@ static void *jvmLogThread(void *arg) {
     close(p->readFd);
     delete p;
     return nullptr;
+}
+
+// Tulis laporan crash untuk SEMUA kegagalan peluncuran (termasuk saat JVM
+// berhenti dengan kode != 0 tanpa lewat exit hook Pojav). Berisi alasan + ekor
+// log stdout/stderr JVM agar bisa dibaca/disalin dari panel Mainkan.
+static void writeCrashReport(const std::string &gameDir, const std::string &reason) {
+    if (gameDir.empty()) return;
+    std::string logDir = gameDir + "/logs";
+    mkdir(logDir.c_str(), 0777);
+    usleep(150000); // beri kesempatan jvmLogThread menyalin sisa pipe ke file
+    FILE *f = fopen((logDir + "/axel-crash.txt").c_str(), "w");
+    if (!f) return;
+    time_t now = time(nullptr);
+    struct tm tmv;
+    char stamp[64] = "unknown";
+    if (localtime_r(&now, &tmv)) strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", &tmv);
+    fprintf(f, "=== Axel crash report ===\n");
+    fprintf(f, "time: %s\n", stamp);
+    fprintf(f, "reason: %s\n", reason.c_str());
+    std::string jvmLogPath = logDir + "/axel-jvm.log";
+    FILE *in = fopen(jvmLogPath.c_str(), "rb");
+    if (in) {
+        fseek(in, 0, SEEK_END);
+        long len = ftell(in);
+        if (len < 0) len = 0;
+        long start = len > 12000 ? len - 12000 : 0;
+        fseek(in, start, SEEK_SET);
+        fprintf(f, "--- tail of JVM output (%s) ---\n", jvmLogPath.c_str());
+        char buf[4096];
+        size_t n;
+        while ((n = fread(buf, 1, sizeof(buf), in)) > 0) fwrite(buf, 1, n, f);
+        fclose(in);
+        if (len == 0 || start > 0) fprintf(f, "\n");
+    } else {
+        fprintf(f, "jvm log: not found (%s)\n", jvmLogPath.c_str());
+    }
+    fclose(f);
+    ALOGE("Crash report written: %s/logs/axel-crash.txt (%s)", gameDir.c_str(), reason.c_str());
 }
 
 static void redirectJvmOutput(const std::string &gameDir) {
@@ -988,6 +1027,7 @@ static void launchViaPojav(LaunchJob *job, ArtThread &art) {
     jclass strCls = artEnv->FindClass("java/lang/String");
     if (!strCls) {
         artEnv->ExceptionClear();
+        writeCrashReport(job->gameDir, "java/lang/String class not found in ART");
         finishRun("FAILED: java/lang/String class not found in ART");
         cleanupLaunch(job, artEnv);
         detachArt(art);
@@ -1002,6 +1042,7 @@ static void launchViaPojav(LaunchJob *job, ArtThread &art) {
     if (artEnv->ExceptionCheck() || !jargs) {
         artEnv->ExceptionDescribe();
         artEnv->ExceptionClear();
+        writeCrashReport(job->gameDir, "failed to build VMLauncher.launchJVM arguments");
         finishRun("FAILED: failed to build VMLauncher.launchJVM arguments");
         cleanupLaunch(job, artEnv);
         detachArt(art);
@@ -1017,8 +1058,10 @@ static void launchViaPojav(LaunchJob *job, ArtThread &art) {
     if (artEnv->ExceptionCheck()) {
         artEnv->ExceptionDescribe();
         artEnv->ExceptionClear();
+        writeCrashReport(job->gameDir, "VMLauncher.launchJVM threw an exception");
         finishRun("FAILED: VMLauncher.launchJVM threw an exception (see logcat AxelBridge/AxelJvm)");
     } else if (rc != 0) {
+        writeCrashReport(job->gameDir, "Minecraft JVM exited with code " + std::to_string((int) rc));
         finishRun("FAILED: Minecraft JVM exited with code " + std::to_string((int) rc) +
                   " — check logcat tag AxelJvm for the JVM message");
     } else {
@@ -1031,11 +1074,13 @@ static void launchViaPojav(LaunchJob *job, ArtThread &art) {
 static void runPojavLaunch(LaunchJob *job) {
     ArtThread art;
     if (!attachArt(art)) {
+        writeCrashReport(job->gameDir, "game thread could not attach to ART");
         finishRun("FAILED: game thread could not attach to ART");
         return;
     }
     std::string err;
     if (!prepareLaunch(job, art.env, false, err)) {
+        writeCrashReport(job->gameDir, err);
         finishRun("FAILED: " + err);
         releaseSurfaceRef(job, art.env);
         detachArt(art);
@@ -1052,11 +1097,13 @@ static void runPojavLaunch(LaunchJob *job) {
 static void runAxelLaunch(LaunchJob *job) {
     ArtThread art;
     if (!attachArt(art)) {
+        writeCrashReport(job->gameDir, "game thread could not attach to ART");
         finishRun("FAILED: game thread could not attach to ART");
         return;
     }
     std::string err;
     if (!prepareLaunch(job, art.env, true, err)) {
+        writeCrashReport(job->gameDir, err);
         finishRun("FAILED: " + err);
         releaseSurfaceRef(job, art.env);
         detachArt(art);
@@ -1097,6 +1144,7 @@ static void runAxelLaunch(LaunchJob *job) {
             launchViaPojav(job, art);
             return;
         }
+        writeCrashReport(job->gameDir, "JNI_CreateJavaVM symbol missing from libjvm.so");
         finishRun("FAILED: JNI_CreateJavaVM symbol missing from libjvm.so");
         cleanupLaunch(job, art.env);
         detachArt(art);
@@ -1130,6 +1178,7 @@ static void runAxelLaunch(LaunchJob *job) {
             launchViaPojav(job, art);
             return;
         }
+        writeCrashReport(job->gameDir, "JNI_CreateJavaVM rc=" + std::to_string((int) rc));
         finishRun("FAILED: JNI_CreateJavaVM rc=" + std::to_string((int) rc) + " (Axel engine)");
         cleanupLaunch(job, art.env);
         detachArt(art);
@@ -1142,7 +1191,7 @@ static void runAxelLaunch(LaunchJob *job) {
     std::string mainErr;
     bool ok = invokeMain(jenv, job, mainErr);
     if (ok) finishRun("FINISHED: Minecraft JVM exited normally (Axel engine)");
-    else finishRun("FAILED: " + mainErr);
+    else { writeCrashReport(job->gameDir, mainErr); finishRun("FAILED: " + mainErr); }
     cleanupLaunch(job, art.env);
     detachArt(art);
 }
@@ -1204,10 +1253,12 @@ static std::string startGame(const std::string &runtimeRoot,
         if (fileExists(c)) { jvmLib = c; break; }
     }
     if (jvmLib.empty()) {
+        writeCrashReport(gameDir, "libjvm.so not found in runtime");
         return "NOT_AVAILABLE: libjvm.so not found. Download Pojav JRE17 first "
                "(“Download Pojav JRE17” button in the Play panel).";
     }
     if (classpath.empty()) {
+        writeCrashReport(gameDir, "classpath is empty");
         return "NOT_AVAILABLE: classpath is empty — download the Minecraft files from the Instance tab first.";
     }
 
@@ -1220,6 +1271,7 @@ static std::string startGame(const std::string &runtimeRoot,
         g_running = true;
     }
     if (g_vmCreated || (hasPojavExec && g_pojav.handle && g_pojav.vmStarted)) {
+        writeCrashReport(gameDir, "Minecraft JVM already ran in this process (force stop needed)");
         finishRun("FAILED: Minecraft JVM has already run in this process. " +
                   std::string("Force stop the Axel app, then reopen it to play again."));
         return getStatus();
@@ -1250,6 +1302,7 @@ static std::string startGame(const std::string &runtimeRoot,
         g_input.winH = toInt(envValue(envVec, "AXEL_WINDOW_HEIGHT"), 720);
         if (!g_input.handle) {
             // Belum terdaftar (mis. startGame dipanggil tidak lewat nativeStartGame).
+            writeCrashReport(gameDir, "Pojav input bridge is not registered");
             finishRun("FAILED: Pojav input bridge is not registered");
             delete job;
             return getStatus();
@@ -1264,6 +1317,7 @@ static std::string startGame(const std::string &runtimeRoot,
 
     pthread_t th;
     if (pthread_create(&th, nullptr, gameThread, job) != 0) {
+        writeCrashReport(gameDir, "pthread_create failed");
         finishRun("FAILED: pthread_create failed");
         delete job;
         return getStatus();
@@ -1311,6 +1365,7 @@ Java_com_axel_launcher_feature_launch_nativebridge_NativeBridge_nativeStartGame(
     // aplikasi). Bila libpojavexec.so tidak ada, jalur langsung yang dipakai.
     std::string regErr = axel::ensurePojavRegistered(env, libDir);
     if (!regErr.empty() && regErr != "none") {
+        axel::writeCrashReport(gameDir, "Pojav bridge could not be loaded: " + regErr);
         std::string msg = "FAILED: Pojav bridge could not be loaded: " + regErr;
         // Kembalikan langsung tanpa memulai thread game.
         return env->NewStringUTF(msg.c_str());

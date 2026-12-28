@@ -82,6 +82,9 @@ fun GameLaunchPanel(
     // Akun Microsoft: token di-refresh otomatis sebelum game dimulai bila kedaluwarsa.
     var freshAccount by remember { mutableStateOf<MicrosoftAccount?>(null) }
     var refreshedFrom by remember { mutableStateOf<String?>(null) }
+    // Laporan crash terakhir (ditulis ExitActivity / native saat JVM keluar atau gagal).
+    var lastExitReport by remember { mutableStateOf<String?>(null) }
+    val lastExitReportFile = File(mojangRoot.parentFile, "logs/axel-last-exit.txt")
 
     val installer = runtimeManager.installer
 
@@ -92,6 +95,15 @@ fun GameLaunchPanel(
         scope.launch {
             status = runtimeManager.status(inst.minecraftVersion)
             checking = false
+            val instGameDir = gameDirFor?.invoke(inst.id)
+                ?: File(mojangRoot.parentFile, "instances/${inst.id}/game")
+            val crashFile = File(instGameDir, "logs/axel-crash.txt")
+            lastExitReport = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val newest = listOf(lastExitReportFile, crashFile)
+                    .filter { it.isFile && it.length() > 0 }
+                    .maxByOrNull { it.lastModified() }
+                newest?.let { f -> runCatching { f.readText().takeLast(6000) }.getOrNull() }
+            }
         }
     }
 
@@ -401,6 +413,52 @@ fun GameLaunchPanel(
             } else {
                 Text("Instance: ${instance.name} · MC ${instance.minecraftVersion} · ${instance.loader} · ${instance.allocatedRamMb} MB")
                 Spacer(Modifier.height(8.dp))
+                lastExitReport?.let { report ->
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.92f)
+                        ),
+                    ) {
+                        Column(Modifier.padding(10.dp)) {
+                            Text(
+                                "Last game crash log",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                report,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(onClick = {
+                                    val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                                        as? android.content.ClipboardManager
+                                    if (cm != null) {
+                                        cm.setPrimaryClip(android.content.ClipData.newPlainText("Axel crash log", report))
+                                        message = "Crash log copied to clipboard."
+                                    } else message = "Clipboard is not available."
+                                }) { Text("Copy log") }
+                                OutlinedButton(onClick = {
+                                    runCatching {
+                                        lastExitReportFile.delete()
+                                        File(
+                                            gameDirFor?.invoke(instance.id)
+                                                ?: File(mojangRoot.parentFile, "instances/${instance.id}/game"),
+                                            "logs/axel-crash.txt",
+                                        ).delete()
+                                    }
+                                    lastExitReport = null
+                                }) { Text("Dismiss") }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
                 val st = status
                 if (accountPending) {
                     Row(verticalAlignment = Alignment.CenterVertically) {

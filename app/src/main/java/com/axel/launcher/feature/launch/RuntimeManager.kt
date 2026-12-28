@@ -266,11 +266,10 @@ class RuntimeManager(
             for (lib in detail.libraries) {
                 val parts = lib.name.split(":")
                 if (parts.size < 3) continue
-                // Pojav membawa LWJGL sendiri: lwjgl-glfw-classes.jar berisi LWJGL3 GLFW
-                // + lapisan kompatibilitas LWJGL2 (lwjglx). Library org.lwjgl* Mojang
-                // (mis. lwjgl 2.9.4 untuk 1.12) TIDAK boleh ikut classpath agar tidak
-                // menimpa kelas fork Pojav atau memanggil native LWJGL2 yang tidak ada.
-                if (parts[0].startsWith("org.lwjgl")) continue
+                // Pojav asli memasukkan SEMUA library versi (termasuk org.lwjgl*)
+                // SETELAH lwjgl-glfw-classes.jar di depan — jadi jar utama org.lwjgl
+                // ikut classpath sebagai cadangan kelas yang tidak ada di fork Pojav.
+                // Kelas fork tetap menang karena lwjgl-glfw-classes.jar paling depan.
                 // Entri ber-classifier (group:artifact:version:natives-linux) adalah
                 // jar natives untuk diekstrak ke natives-linux, BUKAN entri classpath.
                 // Tanpa ini, bukan hanya warning palsu muncul — jar utama yang tidak
@@ -296,9 +295,10 @@ class RuntimeManager(
         //    loader dari cache bersama + installer jar Forge/NeoForge, mainClass
         //    loader BILA profilnya cocok dengan versi MC ini. Tak cocok → abaikan
         //    dengan peringatan jujur (jangan jalankan loader untuk MC lain).
+        val activeLoader = loaderProfile?.takeIf { it.minecraftVersion == versionId }
         var loaderMainClass: String? = null // diterapkan ke mainClass di bawah
         if (loaderProfile != null) {
-            if (loaderProfile.minecraftVersion == versionId) {
+            if (activeLoader != null) {
                 loaderProfile.classpathJars.forEach { path ->
                     val f = File(path)
                     if (f.exists() && f.length() > 0) cp += path
@@ -309,16 +309,24 @@ class RuntimeManager(
                     // disisipkan di depan daftar opsi JVM di bawah lewat baseJvmArgs tambahan
                     warnings += "Loader " + loaderProfile.loader + " " + loaderProfile.loaderVersion + " installed."
                 }
+                if (loaderProfile.loader.equals("forge", true) || loaderProfile.loader.equals("neoforge", true)) {
+                    warnings += "Forge/NeoForge installer processors are not run on Android — " +
+                        "this instance may fail at startup. Use Fabric or Quilt for modded play."
+                }
             } else {
                 warnings += "Loader profile (" + loaderProfile.loader + " for MC " + loaderProfile.minecraftVersion +
                     ") does not match the running version " + versionId + " — loader ignored."
             }
         }
 
-        // 5) Mod & library per-instance: game/mods/*.jar aktif (abaikan .disabled),
-        //    ditambahkan PALING BELAKANG agar tidak menimpa kelas vanilla/loader.
+        // 5) Mod & library per-instance untuk instance TANPA loader aktif:
+        //    game/mods/*.jar (abaikan .disabled) ditambahkan paling belakang.
+        //    Untuk instance ber-loader (Fabric/Quilt/Forge/NeoForge), jar mod TIDAK
+        //    boleh masuk classpath JVM: loader membaca sendiri folder game/mods dan
+        //    me-remap/menyisipkan Mixin. Mod di classpath sistem dimuat mentah oleh
+        //    app classloader tanpa remapping → crash saat start.
         val modsJarDir = File(gameDir, "mods")
-        if (modsJarDir.isDirectory) {
+        if (activeLoader == null && modsJarDir.isDirectory) {
             modsJarDir.listFiles()?.sortedBy { it.name }?.forEach { f ->
                 if (f.isFile && f.name.endsWith(".jar", true) && !f.name.endsWith(".disabled", true)) cp += f.absolutePath
             }
@@ -463,6 +471,11 @@ class RuntimeManager(
             "-Dorg.lwjgl.librarypath=${lwjglDir.absolutePath}",
             "-Dorg.lwjgl.vulkan.libname=libvulkan.so",
             "-Djna.boot.library.path=${lwjglDir.absolutePath}",
+            "-Djna.tmpdir=${lwjglDir.absolutePath}",
+            "-Dorg.lwjgl.system.SharedLibraryExtractPath=${lwjglDir.absolutePath}",
+            "-Dio.netty.native.workdir=${lwjglDir.absolutePath}",
+            "-Dminecraft.launcher.brand=AxelLauncher",
+            "-Dminecraft.launcher.version=0.9.49",
             "-Dglfwstub.windowWidth=$w",
             "-Dglfwstub.windowHeight=$h",
             "-Dglfwstub.initEgl=false",
@@ -481,7 +494,7 @@ class RuntimeManager(
         // Opsi JVM loader (mis. -Dfabric.addMods pada profil Fabric yang menunjuk
         // folder mods cache bersama) + argumen tambahan pengguna: hanya opsi '-'
         // yang aman, dan tidak boleh menimpa opsi wajib Pojav di atas.
-        val loaderJvmArgs = (loaderProfile?.jvmArgs ?: emptyList()).filter {
+        val loaderJvmArgs = (activeLoader?.jvmArgs ?: emptyList()).filter {
             it.startsWith("-") && replacedPrefixes.none { pp -> it.startsWith(pp) }
         }
         val userJvmArgs = extraJvmArgs.split(Regex("\\s+")).filter {
@@ -524,9 +537,11 @@ class RuntimeManager(
             "--assetIndex", assetIndexId,
             "--uuid", uuid.ifBlank { "00000000-0000-0000-0000-000000000000" },
             "--accessToken", accessToken.ifBlank { "0" },
+            "--clientId", "",
+            "--xuid", "",
             "--userType", userType.ifBlank { "legacy" },
             "--versionType", "release",
-        )) + (loaderProfile?.takeIf { it.minecraftVersion == versionId }?.gameArgs ?: emptyList())
+        )) + (activeLoader?.gameArgs ?: emptyList())
 
         // AXEL_* = kontrak dengan axel_bridge.cpp. Sisanya environment proses untuk
         // JRE Pojav, disamakan dengan JREUtils.setJavaEnvironment (gl4es + GLFW stub).

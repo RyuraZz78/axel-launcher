@@ -11,7 +11,7 @@ versi, atau keputusan teknis penting.**
   Kotlin + Jetpack Compose. Gaya PojavLauncher, tanpa root, semua perubahan bisa
   dibalik (tidak mengubah file sistem).
 - **Target pengguna**: HP Android 10+ (minSdk 26, targetSdk 28, compileSdk 35).
-- **Versi saat ini**: `0.9.48` (versionCode 59) — lihat `app/build.gradle.kts`.
+- **Versi saat ini**: `0.9.49` (versionCode 60) — lihat `app/build.gradle.kts`.
 - **Penyimpanan**: file Minecraft + instance disimpan di `Android/data`
   (`getExternalFilesDir(null)`), fallback `filesDir`; runtime JRE/.so tetap di
   `filesDir/runtime` (alasan dlopen). Migrasi sekali jalan dari `filesDir` lama
@@ -113,13 +113,15 @@ Lokasi data runtime: `filesDir/runtime/` (`jre8/`, `jre17/`, `jre21/`, `lwjgl-br
    unduh `.tar.xz` resmi per-ABI (arm64/x86_64/arm/x86), ekstrak streaming
    dengan `TarReader` + `XZInputStream` ke `runtime/jre17/` (flatten satu folder
    pembungkus). `libjvm.so` ada di `jre17/lib/server/`.
-   - **JRE8 Android** (`PojavRuntimeInstaller.downloadAndInstallJre8`, wajib untuk
-     MC ≤ 1.16.5 seperti 1.12): diunduh streaming per-ABI dari rilis
-     `AngelAuraMC/angelauramc-openjdk-build`
-     (`download_jre8/jre8-android-{arm64,arm,x86_64,x86}.tar.xz`; rilis
-     `jre8-40df388` repo Pojav lama ternyata berisi library iOS/macOS `.dylib`)
-     lalu diekstrak ke `runtime/jre8/` (`lib/aarch64/server/libjvm.so`).
-     Tidak dibundel di APK.
+   - **JRE8 Android** (wajib untuk MC ≤ 1.16.5 seperti 1.12): untuk arm64-v8a
+     arsipnya DIBUNDEL offline di `assets/pojav-runtime/jre8/arm64.tar.xz`
+     (AngelAuraMC `download_jre8`, Java 8u482) dan diekstrak
+     `installBundledRuntime` ke `runtime/jre8/` (`lib/aarch64/server/libjvm.so`,
+     marker `.bundled-pojav-v3`). ABI lain tetap memakai
+     `PojavRuntimeInstaller.downloadAndInstallJre8` (streaming per-ABI dari
+     rilis `AngelAuraMC/angelauramc-openjdk-build`,
+     `download_jre8/jre8-android-{arm64,arm,x86_64,x86}.tar.xz`; rilis
+     `jre8-40df388` repo Pojav lama ternyata berisi library iOS/macOS `.dylib`).
 2. **Impor APK Pojav** (`importPojavApk`): salin APK ke cache, pindai 2 kali
    dengan `java.util.zip.ZipFile`:
    - `lib/<abi>/*.so` (ABI perangkat diprioritaskan) → `runtime/lwjgl-bridge/` datar
@@ -277,10 +279,10 @@ Lokasi data runtime: `filesDir/runtime/` (`jre8/`, `jre17/`, `jre21/`, `lwjgl-br
 
 ## 6. Batasan & Hal yang Belum Selesai
 
-- Runtime bawaan APK berisi JRE17 + JRE21 (arm64-v8a); ABI lain mengunduh JRE
-  dari GitHub Pojav. JRE8 untuk MC ≤1.16.5 (mis. 1.12) diunduh terpisah dari
-  rilis AngelAuraMC (semua ABI) karena rilis JRE8 repo Pojav lama berisi `.dylib`
-  iOS/macOS, bukan `.so` Android.
+- Runtime bawaan APK berisi JRE8 + JRE17 + JRE21 + bridge (arm64-v8a), semuanya
+  offline; ABI lain mengunduh JRE dari GitHub/AngelAuraMC. JRE8 untuk MC ≤1.16.5
+  (mis. 1.12) berasal dari rilis AngelAuraMC (rilis JRE8 repo Pojav lama berisi
+  `.dylib` iOS/macOS, bukan `.so` Android).
 - Renderer: **OpenGL ES 3 via GL4ES** (`opengles3`) default, `opengles2`
   tersedia. Opsi Vulkan/Zink di Setting bersifat eksperimental dan belum ada
   library Zink yang dibundel.
@@ -467,6 +469,8 @@ Lokasi data runtime: `filesDir/runtime/` (`jre8/`, `jre17/`, `jre21/`, `lwjgl-br
 - 0.9.47/58: penghematan ukuran & pembersihan kode mati — file tak terpakai `feature/music/MusicStreamResolver.kt` dan `feature/modrinth/DownloadQueue.kt` dihapus; dependency tak terpakai `navigation-compose` dan `media3-session` dihapus dari `app/build.gradle.kts`/`libs.versions.toml`; build debug kini R8 (`isMinifyEnabled = true`, `isShrinkResources = true`, `proguard-rules.pro`) dengan keep rule tambahan untuk model serialisasi `OverlayFeature`/`ControlButtonLayout`/`OverlayTheme`/`Fabric*`/`LoaderProfile`; helper `labelFor` yang tak terpakai di `TouchOverlay.kt` dihapus. Runtime bawaan `assets/pojav-runtime/` (JRE17/JRE21 + bridge arm64-v8a) TETAP dibundel utuh di APK dan `installBundledRuntime` tidak diubah. Cek statis kurung/string; belum dikompilasi/diuji di perangkat sampai CI hijau.
 
 - 0.9.48/59: perbaikan Minecraft 1.12 keluar sendiri + Size 0.0 MB — Minecraft ≤1.16.5 butuh Java 8, jadi ditambah dukungan **JRE8 Android** (`PojavRuntimeInstaller.downloadAndInstallJre8` + `jre8Dir`/`isJre8Installed`; URL per-ABI dari rilis `AngelAuraMC/angelauramc-openjdk-build` tag `download_jre8`, diverifikasi berisi `lib/aarch64/server/libjvm.so` Java 8u482; rilis `jre8-40df388` repo Pojav lama ternyata berisi `.dylib` macOS/iOS sehingga tidak dipakai). `RuntimeStatus` menambah `requiredJava` dari `version.json` (`javaVersion.majorVersion`, json lama tanpa field = 8); `status()` mewajibkan JRE yang sesuai; `buildLaunchSpec` memilih `runtime/jre8` untuk ≤8 / JRE21 untuk ≥21 / JRE17 default + warning jujur bila JRE kurang, melewati library `org.lwjgl*` Mojang (Pojav sudah membawa fork LWJGL3 + lwjglx LWJGL2 di `lwjgl-glfw-classes.jar`), dan mengekspansi `minecraftArguments` (placeholder `${...}` diganti per-token) untuk versi lama; `GameLaunchPanel` mengunduh JRE8 otomatis saat `requiredJava ≤ 8` dan label tombol menyesuaikan; `InstanceRepository.instanceSizeBytes` kini menghitung folder instance + file Minecraft bersama (`minecraftRoot/<versi>`, `assets`, `libraries`) sehingga pil Size tidak 0.0 MB. Cek statis kurung/string seimbang; belum dikompilasi/diuji di perangkat sampai CI hijau.
+
+- 0.9.49/60: JRE8 offline + fix Fabric + log crash yang bisa disalin — `assets/pojav-runtime/jre8/arm64.tar.xz` (28 MB, AngelAuraMC, Java 8u482) dibundel dan `installBundledRuntime` mengekstraknya ke `runtime/jre8` (marker `.bundled-pojav-v3`, syarat parsial ikut `isJre8Installed()`). **Fix Fabric/Quilt**: `RuntimeManager.buildLaunchSpec` tidak lagi memasukkan `game/mods/*.jar` ke classpath JVM bila ada `LoaderProfile` yang cocok — loader membaca sendiri `game/mods` dan me-remap/Mixin (mod di classpath sistem dimuat app classloader tanpa remapping → crash); warning jujur untuk Forge/NeoForge (prosesor installer tidak dijalankan di Android). **Paritas Pojav** (koreksi 0.9.48): library utama `org.lwjgl*` Mojang ikut classpath SETELAH `lwjgl-glfw-classes.jar` (Pojav asli menyertakannya), tambah `-Djna.tmpdir`, `-Dorg.lwjgl.system.SharedLibraryExtractPath`, `-Dio.netty.native.workdir`, `-Dminecraft.launcher.brand=AxelLauncher`, `-Dminecraft.launcher.version`, dan game args `--clientId ""` / `--xuid ""`. **Log crash**: `ExitActivity.showExitMessage` menulis laporan (waktu, kode, sinyal, ekor terbaru `axel-jvm.log`) ke `<storageRoot>/logs/axel-last-exit.txt`; `axel_bridge.cpp` menambah `writeCrashReport` yang menulis `<gameDir>/logs/axel-crash.txt` di semua jalur gagal (prepareLaunch, VMLauncher rc!=0, exception, JNI_CreateJavaVM gagal, main error, startGame awal); `GameLaunchPanel` menampilkan kartu "Last game crash log" + tombol Copy log (clipboard) / Dismiss. Cek statis kurung/string seimbang; belum dikompilasi/diuji di perangkat sampai CI hijau.
 
 ## 9. Alur Update di Folder Lokal
 

@@ -229,6 +229,17 @@ Ini bagian terpenting — jangan lewati sebelum menulis kode launch.
 ## 0.9.28 — Fix import MojangClient di panel Mainkan
 - Menambahkan import `MojangClient` yang hilang di `GameLaunchPanel.kt` (penyebab gagal kompilasi CI 0.9.27). Audit statis internal: import, tanda tangan fungsi, simbol JNI, dan keseimbangan kurung semua diverifikasi.
 
+## 0.9.51 — Impor modpack dari file (beberapa format)
+
+- **Tombol Import file di dialog Modpack**: buka file modpack dari penyimpanan perangkat. Format yang dikenali otomatis:
+  - **Modrinth (.mrpack)** — versi Minecraft, modloader, dan versi loader dibaca dari `modrinth.index.json`; file mods/resourcepacks diunduh dengan verifikasi SHA-1 + overrides.
+  - **CurseForge modpack (.zip)** — versi Minecraft + loader dibaca dari `manifest.json`; folder `overrides/` (termasuk `overrides/mods`) dipasang. Catatan jujur: daftar file ID CurseForge tidak diunduh otomatis (API CurseForge butuh key) — mod yang belum ada bisa ditambah dari tab Mod.
+  - **MultiMC / Prism export (.zip)** — komponen `mmc-pack.json` (atau `patches/*.json`) + `instance.cfg` dibaca; isi `minecraft/`/`.minecraft/` (mods, config, resourcepacks, saves, dst.) disalin ke folder game instance.
+  - **Zip mods/overrides biasa** — tanpa manifest; pilih versi Minecraft, modloader (Fabric/Quilt/Forge/NeoForge), dan versi loader sendiri.
+- **Layar konfigurasi impor**: menampilkan format, jumlah file konten, dan peringatan jujur; versi MC + loader yang terdeteksi dari file dipakai sebagai default (versi loader terdeteksi diprioritaskan, tetap bisa lanjut meski metadata loader gagal diambil); nama instance bisa diubah; ringkasan sebelum **INSTALL MODPACK**.
+- Minecraft resmi + loader tetap diunduh/dipasang seperti biasa; isi modpack lokal diekstrak secara streaming dengan proteksi path traversal, lalu file impor sementara di cache dihapus setelah berhasil.
+- Catatan jujur: perubahan lolos cek statis (kurung/string seimbang), belum dikompilasi/diuji di perangkat sampai CI hijau.
+
 ## 0.9.50 — Modpack jadi tombol sendiri + pilih versi & modloader
 
 - **Tombol Modpack di tab Instance**: di sebelah tombol **+** kini ada tombol **Modpack** (ExtendedFAB ikon paket). Wizard New Instance kembali fokus membuat instance vanilla/loader; seluruh alur Modpack pindah ke dialog khusus `ModpackDialog.kt`.

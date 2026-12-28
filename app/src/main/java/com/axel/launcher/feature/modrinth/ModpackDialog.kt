@@ -2,6 +2,7 @@ package com.axel.launcher.feature.modrinth
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -42,7 +43,10 @@ import com.axel.launcher.feature.minecraft.MojangVersionEntry
 import com.axel.launcher.feature.ui.IconLabel
 import com.axel.launcher.feature.ui.MinimalIcon
 import com.axel.launcher.feature.ui.MinimalIconKind
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.Locale
 
 // Loader yang dikenal di Modrinth (kunci facet/version.loaders).
@@ -114,7 +118,7 @@ fun ModpackDialog(
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    var step by remember { mutableIntStateOf(0) } // 0 = browse, 1 = configure, 2 = download
+    var step by remember { mutableIntStateOf(0) } // 0 = browse, 1 = configure, 2 = download, 3 = import configure
 
     // Daftar versi Minecraft resmi (Mojang manifest) — untuk filter + InstallRequest.
     var mcEntries by remember { mutableStateOf<List<MojangVersionEntry>>(emptyList()) }
@@ -206,7 +210,93 @@ fun ModpackDialog(
         ActivityResultContracts.RequestPermission()
     ) { _ -> }
 
+    // ── Impor file modpack lokal: state + helper ──
+    var importInfo by remember { mutableStateOf<LocalPackInfo?>(null) }
+    var importFile by remember { mutableStateOf<File?>(null) }
+    var importing by remember { mutableStateOf(false) }
+    var importError by remember { mutableStateOf<String?>(null) }
+
+    fun clearImport() {
+        importFile?.let { f -> runCatching { if (f.exists()) f.delete() } }
+        importFile = null
+        importInfo = null
+        importError = null
+        importing = false
+    }
+
+    fun closeDialog() {
+        if (step != 2 || !InstanceDownloader.isRunning) clearImport()
+        onDismiss()
+    }
+
+    fun beginImport(uri: Uri) {
+        if (importing) return
+        importing = true
+        importError = null
+        scope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val dir = File(context.cacheDir, "modpack-import").apply { mkdirs() }
+                    // Bersihkan sisa impor lama yang sudah tidak dipakai (> 6 jam).
+                    val now = System.currentTimeMillis()
+                    dir.listFiles()?.forEach { old ->
+                        if (old.isFile && now - old.lastModified() > 6L * 3600L * 1000L) {
+                            runCatching { old.delete() }
+                        }
+                    }
+                    val display = runCatching {
+                        context.contentResolver.query(
+                            uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null
+                        )?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+                    }.getOrNull()
+                    val safeName = (display ?: uri.lastPathSegment ?: "modpack.zip")
+                        .substringAfterLast('/').substringAfterLast('\\')
+                        .replace(Regex("[^A-Za-z0-9._-]"), "_").take(64).ifBlank { "modpack.zip" }
+                    val tmp = File(dir, now.toString() + "-" + safeName)
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        tmp.outputStream().use { out -> input.copyTo(out, 64 * 1024) }
+                    } ?: error("Could not open the selected file.")
+                    val info = inspectLocalPack(tmp, safeName.substringBeforeLast('.'))
+                    tmp to info
+                }
+            }.onSuccess { pair ->
+                val tmp = pair.first
+                val info = pair.second
+                importFile?.let { old -> runCatching { if (old.exists() && old != tmp) old.delete() } }
+                importFile = tmp
+                importInfo = info
+                importing = false
+                selectedHit = null
+                selectedVersion = null
+                created = null
+                installRequest = null
+                chosenMc = info.mcVersion
+                chosenLoader = loaderTypeFor(info.loaderKey.orEmpty())
+                chosenLoaderVer = info.loaderVersion
+                loaderVersions = emptyList(); loaderError = null; loadingLoader = false
+                nameEdited = false
+                name = info.name
+                installError = null
+                step = 3
+                if (mcEntries.isEmpty() && !loadingManifest) loadManifest()
+                if (chosenMc.isNullOrBlank()) {
+                    chosenMc = mcEntries.firstOrNull { it.type == "release" }?.id
+                }
+            }.onFailure { e ->
+                importing = false
+                importError = "Failed to import file: " + (e.message ?: "unknown error")
+            }
+        }
+    }
+
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) beginImport(uri)
+    }
+
     fun openConfigure(hit: ModSearchHit) {
+        clearImport()
+        created = null
+        installRequest = null
         selectedHit = hit
         step = 1
         versions = emptyList(); loadingVersions = true; versionsError = null
@@ -248,7 +338,7 @@ fun ModpackDialog(
     }
 
     // Versi loader yang cocok dengan pasangan MC + loader terpilih.
-    LaunchedEffect(chosenMc, chosenLoader, selectedVersion?.id) {
+    LaunchedEffect(chosenMc, chosenLoader, selectedVersion?.id, importInfo?.loaderVersion, importInfo?.format) {
         val mc = chosenMc
         val loader = chosenLoader
         if (mc.isNullOrBlank() || loader == null || loader == LoaderType.VANILLA) {
@@ -256,7 +346,9 @@ fun ModpackDialog(
             loaderError = null; loadingLoader = false
             return@LaunchedEffect
         }
-        loadingLoader = true; loaderError = null; loaderVersions = emptyList(); chosenLoaderVer = null
+        val pinned = importInfo?.loaderVersion?.takeIf { it.isNotBlank() }
+        loadingLoader = true; loaderError = null; loaderVersions = emptyList()
+        chosenLoaderVer = pinned
         runCatching {
             when (loader) {
                 LoaderType.FABRIC -> loaderClient.fabricLoaderVersions()
@@ -266,14 +358,21 @@ fun ModpackDialog(
                 LoaderType.VANILLA -> emptyList()
             }
         }.onSuccess { list ->
-            // Pertahankan urutan resmi (terbaru dulu dari metadata).
-            loaderVersions = list
-            chosenLoaderVer = list.firstOrNull()
+            // Pertahankan urutan resmi (terbaru dulu dari metadata). Versi loader
+            // yang terdeteksi dari file impor tetap tersedia dan diprioritaskan.
+            val merged = if (pinned != null) listOf(pinned) + list.filter { it != pinned } else list
+            loaderVersions = merged
+            chosenLoaderVer = pinned ?: list.firstOrNull()
             loadingLoader = false
         }.onFailure { e ->
             loadingLoader = false
             loaderError = (e as? ModLoaderException)?.message
                 ?: ("Failed to load " + loader.name + " versions: " + (e.message ?: "unknown"))
+            if (pinned != null) {
+                // Metadata gagal diambil: tetap boleh lanjut dengan versi terdeteksi.
+                loaderVersions = listOf(pinned)
+                chosenLoaderVer = pinned
+            }
         }
     }
 
@@ -345,6 +444,77 @@ fun ModpackDialog(
         }
     }
 
+
+    fun startImportInstall() {
+        val info = importInfo
+        val file = importFile
+        if (info == null || file == null || !file.isFile) {
+            installError = "Import file is missing. Pick the file again."
+            return
+        }
+        val mc = chosenMc
+        if (mc.isNullOrBlank()) { installError = "Select a Minecraft version first."; return }
+        val loader = chosenLoader
+        if (loader == null || loader == LoaderType.VANILLA) {
+            installError = "Select a mod loader (Fabric/Quilt/Forge/NeoForge) first."
+            return
+        }
+        val loaderVer = chosenLoaderVer
+        if (loaderVer.isNullOrBlank()) { installError = "Select a " + loaderLabelOf(loader) + " version first."; return }
+        val mcEntry = mcEntries.firstOrNull { it.id == mc }
+        if (mcEntry == null) {
+            installError = "Minecraft " + mc + " is not in the Mojang manifest yet" +
+                (manifestError?.let { " (" + it + ")" } ?: " — retrying manifest load")
+            if (mcEntries.isEmpty()) loadManifest()
+            return
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            runCatching { notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
+        }
+        step = 2; localPhase = "Preparing instance…"; installError = null
+        scope.launch {
+            try {
+                var inst = created
+                if (inst == null) {
+                    val ram = MemoryGuard.recommendedHeapMb(MemoryGuard.inspect(context))
+                    val instName = name.trim().ifBlank { info.name }
+                    inst = repo.create(
+                        Instance(
+                            id = "", name = instName, minecraftVersion = mc, loader = loader,
+                            loaderVersion = loaderVer, allocatedRamMb = ram,
+                            status = InstanceStatus.MENGUNDUH,
+                        )
+                    )
+                    repo.ensureIsolationDirs(inst.id)
+                    created = inst
+                }
+                val req = InstallRequest(
+                    instanceId = inst.id,
+                    versionId = mcEntry.id,
+                    versionUrl = mcEntry.url,
+                    versionType = mcEntry.type,
+                    versionSha1 = mcEntry.sha1,
+                    releaseTime = mcEntry.releaseTime,
+                    loader = loader,
+                    loaderVersion = loaderVer,
+                    modpackProjectId = null,
+                    modpackTitle = info.name,
+                    modpackVersionId = null,
+                    localModpackPath = file.absolutePath,
+                    localModpackFormat = info.format.name,
+                )
+                installRequest = req
+                localPhase = ""
+                MinecraftDownloadService.start(context, req)
+            } catch (e: Exception) {
+                installError = "Failed to start download: " + (e.message ?: "unknown error")
+                localPhase = "Stopped due to an error."
+            }
+        }
+    }
+
     LaunchedEffect(Unit) {
         loadManifest()
         // Tampilkan modpack terpopuler langsung saat dialog dibuka.
@@ -371,7 +541,7 @@ fun ModpackDialog(
     }
 
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { closeDialog() },
         properties = DialogProperties(dismissOnBackPress = true, dismissOnClickOutside = true, usePlatformDefaultWidth = false),
     ) {
         Card(
@@ -389,6 +559,7 @@ fun ModpackDialog(
                         when (step) {
                             0 -> "Install Modpack"
                             1 -> "Configure Modpack"
+                            3 -> "Import Modpack"
                             else -> "Installing Modpack"
                         },
                         style = MaterialTheme.typography.titleMedium,
@@ -396,16 +567,18 @@ fun ModpackDialog(
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Spacer(Modifier.weight(1f))
-                    IconButton(onClick = onDismiss) {
+                    IconButton(onClick = { closeDialog() }) {
                         MinimalIcon(MinimalIconKind.CLOSE, Modifier.size(18.dp), MaterialTheme.colorScheme.onSurface)
                     }
                 }
                 Spacer(Modifier.height(4.dp))
                 // Indikator langkah 1-2-3
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("1. Pick pack", "2. Version & loader", "3. Install").forEachIndexed { idx, label ->
-                        val active = idx == step
-                        val done = idx < step
+                    val stepLabels = if (step == 3) listOf("1. Pick file", "2. Version & loader", "3. Install") else listOf("1. Pick pack", "2. Version & loader", "3. Install")
+                    val stepIndex = if (step == 3) 1 else step
+                    stepLabels.forEachIndexed { idx, label ->
+                        val active = idx == stepIndex
+                        val done = idx < stepIndex
                         Text(
                             label,
                             style = MaterialTheme.typography.labelSmall,
@@ -424,6 +597,42 @@ fun ModpackDialog(
 
                 if (step == 0) {
                     // ════ LANGKAH 1: CARI & PILIH MODPACK ════
+                    // Impor file modpack dari penyimpanan perangkat
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.98f)
+                        ),
+                    ) {
+                        Column(Modifier.padding(10.dp)) {
+                            Text("IMPORT MODPACK FILE", style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                            Spacer(Modifier.height(2.dp))
+                            Text("Supported: .mrpack (Modrinth), CurseForge modpack .zip, MultiMC / Prism export .zip, or a plain mods/ .zip.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Spacer(Modifier.height(6.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                OutlinedButton(
+                                    onClick = { runCatching { importLauncher.launch(arrayOf("*/*")) } },
+                                    enabled = !importing,
+                                ) {
+                                    if (importing) Text("Reading file…")
+                                    else IconLabel(MinimalIconKind.DOWNLOAD, "Import file", tint = MaterialTheme.colorScheme.onSurface)
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Text("Pick a modpack file from storage",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            importError?.let {
+                                Spacer(Modifier.height(4.dp))
+                                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(
                             value = query,
@@ -870,6 +1079,264 @@ fun ModpackDialog(
                             }
                         }
                     }
+                } else if (step == 3 && importInfo != null && importFile != null) {
+                    val info = importInfo
+                    if (info != null) {
+                        OutlinedButton(onClick = {
+                            clearImport()
+                            step = 0
+                            installError = null
+                        }) { IconLabel(MinimalIconKind.BACK, "Cancel import", tint = MaterialTheme.colorScheme.onSurface) }
+                        Spacer(Modifier.height(6.dp))
+
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.98f)
+                            ),
+                        ) {
+                            Column(Modifier.padding(10.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    MinimalIcon(MinimalIconKind.PACKAGE, Modifier.size(16.dp), MaterialTheme.colorScheme.primary)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(info.format.label, style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                }
+                                Spacer(Modifier.height(2.dp))
+                                Text(info.name, style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                                if (info.summary.isNotBlank()) {
+                                    Text(info.summary.replace("\n", " ").take(220),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis)
+                                }
+                                Text(info.contentEntries.toString() + " content file(s) detected in the archive",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        info.notes.forEach { note ->
+                            Spacer(Modifier.height(4.dp))
+                            Row(verticalAlignment = Alignment.Top) {
+                                MinimalIcon(MinimalIconKind.WARNING, Modifier.size(14.dp), MaterialTheme.colorScheme.error)
+                                Spacer(Modifier.width(6.dp))
+                                Text(note, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+
+                        Text("MINECRAFT VERSION", style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                        Spacer(Modifier.height(3.dp))
+                        val detectedMc = info.mcVersion
+                        if (!detectedMc.isNullOrBlank()) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(detectedMc, style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                                Spacer(Modifier.width(8.dp))
+                                Text("detected from file", style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            if (chosenMcEntry == null) {
+                                Text(
+                                    if (loadingManifest) "Loading Mojang version " + detectedMc + "…"
+                                    else manifestError ?: "Minecraft " + detectedMc + " is not in the Mojang manifest.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (!loadingManifest) MaterialTheme.colorScheme.error
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                if (manifestError != null) {
+                                    TextButton(onClick = { loadManifest() }) { Text("Retry manifest") }
+                                }
+                            }
+                        } else {
+                            Box {
+                                OutlinedButton(onClick = { showMcMenu = true }, enabled = !loadingManifest) {
+                                    Text(chosenMc ?: "Select Minecraft version")
+                                    Spacer(Modifier.width(4.dp))
+                                    MinimalIcon(MinimalIconKind.CHEVRON_DOWN, Modifier.size(14.dp), MaterialTheme.colorScheme.onSurface)
+                                }
+                                DropdownMenu(expanded = showMcMenu, onDismissRequest = { showMcMenu = false }) {
+                                    if (loadingManifest && mcEntries.isEmpty()) {
+                                        DropdownMenuItem(text = { Text("Loading Mojang versions…") }, onClick = {}, enabled = false)
+                                    }
+                                    mcEntries.take(120).forEach { entry ->
+                                        DropdownMenuItem(
+                                            text = {
+                                                Column {
+                                                    Text(entry.id, fontWeight = if (entry.id == chosenMc) FontWeight.Bold else FontWeight.Normal)
+                                                    Text(entry.type, style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                }
+                                            },
+                                            onClick = { showMcMenu = false; chosenMc = entry.id; installError = null },
+                                        )
+                                    }
+                                }
+                            }
+                            manifestError?.let {
+                                Spacer(Modifier.height(2.dp))
+                                Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+
+                        Text("MOD LOADER", style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                        Spacer(Modifier.height(3.dp))
+                        val detectedLoader = chosenLoader
+                        if (!info.loaderKey.isNullOrBlank() && detectedLoader != null) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(loaderLabelOf(detectedLoader), style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                                Spacer(Modifier.width(8.dp))
+                                Text("detected from file", style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        } else {
+                            Row(
+                                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                listOf(LoaderType.FABRIC, LoaderType.QUILT, LoaderType.FORGE, LoaderType.NEOFORGE).forEach { lt ->
+                                    FilterChip(
+                                        selected = chosenLoader == lt,
+                                        onClick = { chosenLoader = lt; installError = null },
+                                        label = { Text(loaderLabelOf(lt)) },
+                                    )
+                                }
+                            }
+                        }
+                        if (detectedLoader == LoaderType.FORGE || detectedLoader == LoaderType.NEOFORGE) {
+                            Text("Forge/NeoForge installer processors are not run on Android — " +
+                                "Forge/NeoForge modpacks may fail at startup. Fabric or Quilt is recommended.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error)
+                        }
+                        Spacer(Modifier.height(8.dp))
+
+                        if (chosenLoader != null && chosenLoader != LoaderType.VANILLA && !chosenMc.isNullOrBlank()) {
+                            Text(loaderLabelOf(chosenLoader!!) + " VERSION",
+                                style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface)
+                            Spacer(Modifier.height(3.dp))
+                            when {
+                                loadingLoader -> Row(verticalAlignment = Alignment.CenterVertically) {
+                                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Fetching compatible " + loaderLabelOf(chosenLoader!!) + " versions…",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                loaderError != null && loaderVersions.isEmpty() -> Text(loaderError ?: "",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error)
+                                loaderVersions.isEmpty() -> Text(
+                                    "No " + loaderLabelOf(chosenLoader!!) + " versions for Minecraft " +
+                                        (chosenMc ?: "-") + " in official metadata.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error)
+                                else -> {
+                                    if (loaderError != null) {
+                                        Text(loaderError ?: "", style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.error)
+                                        Spacer(Modifier.height(2.dp))
+                                    }
+                                    LazyColumn(
+                                        Modifier.fillMaxWidth().heightIn(max = 110.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        items(loaderVersions, key = { it }) { lv ->
+                                            val isSel = lv == chosenLoaderVer
+                                            Card(
+                                                onClick = { chosenLoaderVer = lv; installError = null },
+                                                shape = RoundedCornerShape(10.dp),
+                                                border = if (isSel) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
+                                                colors = CardDefaults.cardColors(
+                                                    containerColor = if (isSel) MaterialTheme.colorScheme.primaryContainer
+                                                    else MaterialTheme.colorScheme.surface.copy(alpha = 0.98f)
+                                                ),
+                                            ) {
+                                                Row(
+                                                    Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                ) {
+                                                    if (isSel) {
+                                                        MinimalIcon(MinimalIconKind.CHECK, Modifier.size(14.dp),
+                                                            MaterialTheme.colorScheme.onPrimaryContainer)
+                                                        Spacer(Modifier.width(4.dp))
+                                                    }
+                                                    Text(lv, style = MaterialTheme.typography.bodyMedium,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (isSel) MaterialTheme.colorScheme.onPrimaryContainer
+                                                        else MaterialTheme.colorScheme.onSurface)
+                                                    if (lv == info.loaderVersion || (info.loaderVersion.isNullOrBlank() && lv == loaderVersions.firstOrNull())) {
+                                                        Spacer(Modifier.width(6.dp))
+                                                        Text(if (lv == info.loaderVersion) "detected" else "latest",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.primary)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+
+                        OutlinedTextField(
+                            value = name,
+                            onValueChange = { name = it; nameEdited = true },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Instance name") },
+                            singleLine = true,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.98f)
+                            ),
+                        ) {
+                            Column(Modifier.padding(10.dp)) {
+                                Text("SUMMARY", style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                                Spacer(Modifier.height(2.dp))
+                                Text("File: " + (importFile?.name ?: "-") + " (" + info.format.label + ")",
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                                Text("Minecraft: " + (chosenMc ?: "-") + " · Loader: " +
+                                    (chosenLoader?.let { loaderLabelOf(it) + " " + (chosenLoaderVer ?: "(pick version)") } ?: "-"),
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                                Text("Installs official Minecraft " + (chosenMc ?: "-") + " + loader, then imports the " +
+                                    "pack content (mods, configs, resourcepacks, overrides) into the instance game folder.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        installError?.let {
+                            Spacer(Modifier.height(4.dp))
+                            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = { startImportInstall() },
+                                enabled = chosenMcEntry != null &&
+                                    chosenLoader != null && chosenLoader != LoaderType.VANILLA &&
+                                    !chosenLoaderVer.isNullOrBlank() && !loadingLoader,
+                                modifier = Modifier.weight(1f),
+                            ) { Text("INSTALL MODPACK", fontWeight = FontWeight.Bold) }
+                            OutlinedButton(onClick = {
+                                clearImport()
+                                step = 0
+                                installError = null
+                            }) { Text("Cancel") }
+                        }
+                    }
                 } else {
                     // ════ LANGKAH 3: UNDUH & PASANG (foreground service) ════
                     val phase = when {
@@ -884,12 +1351,18 @@ fun ModpackDialog(
                     val activeInstanceId = created?.id
                     LaunchedEffect(live?.done, activeInstanceId) {
                         if (live?.done == true && activeInstanceId != null) {
+                            importFile?.let { f -> runCatching { if (f.exists()) f.delete() } }
+                            importFile = null
                             val doneInst = repo.get(activeInstanceId)
                             if (doneInst != null) onDone(doneInst)
                         }
                     }
                     if (hit != null) {
                         Text(hit.title + (selectedVersion?.let { " " + it.version_number.ifBlank { it.name } } ?: ""),
+                            style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface)
+                    } else if (importInfo != null) {
+                        Text(importInfo?.name.orEmpty(),
                             style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface)
                     }
@@ -909,10 +1382,12 @@ fun ModpackDialog(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         when {
                             running -> OutlinedButton(onClick = { InstanceDownloader.cancel() }) { Text("Cancel download") }
-                            created != null && live?.done != true -> Button(onClick = { startInstall() }) { Text("Resume / Retry") }
+                            created != null && live?.done != true -> Button(onClick = {
+                                if (importInfo != null) startImportInstall() else startInstall()
+                            }) { Text("Resume / Retry") }
                             else -> {}
                         }
-                        OutlinedButton(onClick = onDismiss) { Text("Close") }
+                        OutlinedButton(onClick = { closeDialog() }) { Text("Close") }
                     }
                     Spacer(Modifier.height(4.dp))
                     Text("Downloads run in the background (progress notification) — you may close the dialog or minimize the app. " +

@@ -205,6 +205,8 @@ class MinecraftDownloadService : Service() {
             modpackProjectId = i.getStringExtra(EXTRA_MODPACK_ID),
             modpackTitle = i.getStringExtra(EXTRA_MODPACK_TITLE),
             modpackVersionId = i.getStringExtra(EXTRA_MODPACK_VERSION_ID),
+            localModpackPath = i.getStringExtra(EXTRA_LOCAL_PACK_PATH),
+            localModpackFormat = i.getStringExtra(EXTRA_LOCAL_PACK_FORMAT),
         )
     }
 
@@ -222,6 +224,8 @@ class MinecraftDownloadService : Service() {
         private const val EXTRA_MODPACK_ID = "modpackProjectId"
         private const val EXTRA_MODPACK_TITLE = "modpackTitle"
         private const val EXTRA_MODPACK_VERSION_ID = "modpackVersionId"
+        private const val EXTRA_LOCAL_PACK_PATH = "localModpackPath"
+        private const val EXTRA_LOCAL_PACK_FORMAT = "localModpackFormat"
 
         /** Mulai/ulangi unduhan di latar belakang lewat foreground service. */
         fun start(context: Context, req: InstallRequest) {
@@ -237,6 +241,8 @@ class MinecraftDownloadService : Service() {
                 putExtra(EXTRA_MODPACK_ID, req.modpackProjectId)
                 putExtra(EXTRA_MODPACK_TITLE, req.modpackTitle)
                 putExtra(EXTRA_MODPACK_VERSION_ID, req.modpackVersionId)
+                putExtra(EXTRA_LOCAL_PACK_PATH, req.localModpackPath)
+                putExtra(EXTRA_LOCAL_PACK_FORMAT, req.localModpackFormat)
             }
             ContextCompat.startForegroundService(context.applicationContext, i)
         }

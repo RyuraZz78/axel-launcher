@@ -2,6 +2,8 @@ package com.axel.launcher.feature.instance
 
 import com.axel.launcher.AxelApplication
 import com.axel.launcher.feature.minecraft.MojangVersionEntry
+import com.axel.launcher.feature.modrinth.LocalPackFormat
+import com.axel.launcher.feature.modrinth.installLocalPack
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -28,6 +30,10 @@ data class InstallRequest(
     val modpackTitle: String? = null,
     /** Versi modpack Modrinth yang dipilih pengguna (null = versi terbaru yang cocok). */
     val modpackVersionId: String? = null,
+    /** Path file modpack lokal yang diimpor pengguna (.mrpack / zip) — null = unduh dari Modrinth. */
+    val localModpackPath: String? = null,
+    /** Format file modpack lokal: MRPACK / CURSEFORGE / MULTIMC / PLAIN. */
+    val localModpackFormat: String? = null,
 )
 
 /** Status unduhan/pemasangan yang diamati UI (wizard) dan service notifikasi. */
@@ -122,50 +128,102 @@ object InstanceDownloader {
                     loaderClient.saveProfile(repo.instanceDir(inst.id), profile)
                 }
                 val packId = request.modpackProjectId
-                if (packId != null) {
-                    val title = request.modpackTitle ?: packId
-                    update { it.copy(phase = "Downloading modpack " + title + " (.mrpack)…", progress = -1f) }
-                    val packDir = File(repo.gameDir(inst.id), "modpacks").apply { mkdirs() }
-                    val packFile = if (!request.modpackVersionId.isNullOrBlank()) {
-                        modrinth.downloadModpackVersionFile(request.modpackVersionId, packDir) { p ->
-                            update {
-                                it.copy(
-                                    progress = p,
-                                    phase = "Modpack " + title + ": " + if (p >= 0f) (p * 100).toInt().toString() + "%" else "…",
-                                )
-                            }
-                        }
-                    } else {
-                        modrinth.downloadLatestModpackFile(packId, entry.id, request.loader.name.lowercase(), packDir) { p ->
-                            update {
-                                it.copy(
-                                    progress = p,
-                                    phase = "Modpack " + title + ": " + if (p >= 0f) (p * 100).toInt().toString() + "%" else "…",
-                                )
-                            }
-                        }
-                    }
-                    // Pasang isi .mrpack: unduh semua file klien (mods, resourcepacks,
-                    // config, dll.) + salin overrides ke folder game instance.
-                    update { it.copy(phase = "Installing modpack " + title + " (mods + overrides)…", progress = -1f) }
+                val localPack = request.localModpackPath?.takeIf { it.isNotBlank() }
+                if (packId != null || localPack != null) {
+                    val title = request.modpackTitle ?: packId ?: "modpack"
                     val gameDir = repo.gameDir(inst.id)
-                    val installed = modrinth.installMrpack(packFile, gameDir) { done, total, label ->
-                        if (total > 0) {
-                            update {
-                                it.copy(
-                                    progress = done.toFloat() / total,
-                                    phase = "Modpack " + title + ": " + (done + 1).coerceAtMost(total) + "/" + total + " — " + label,
-                                )
+                    if (localPack != null) {
+                        // Modpack dari file lokal yang diimpor pengguna (cache aplikasi).
+                        val localFile = File(localPack)
+                        check(localFile.isFile) { "Imported modpack file is missing: " + localFile.name }
+                        val fmt = runCatching {
+                            LocalPackFormat.valueOf(request.localModpackFormat ?: LocalPackFormat.PLAIN.name)
+                        }.getOrDefault(LocalPackFormat.PLAIN)
+                        update {
+                            it.copy(
+                                phase = "Installing imported modpack " + title + " (" + fmt.label + ")…",
+                                progress = -1f,
+                            )
+                        }
+                        val installed = if (fmt == LocalPackFormat.MRPACK) {
+                            modrinth.installMrpack(localFile, gameDir) { done, total, label ->
+                                if (total > 0) {
+                                    update {
+                                        it.copy(
+                                            progress = done.toFloat() / total,
+                                            phase = "Modpack " + title + ": " + (done + 1).coerceAtMost(total) + "/" + total + " — " + label,
+                                        )
+                                    }
+                                } else {
+                                    update { it.copy(phase = "Modpack " + title + ": " + label, progress = -1f) }
+                                }
                             }
                         } else {
-                            update { it.copy(phase = "Modpack " + title + ": " + label, progress = -1f) }
+                            installLocalPack(localFile, gameDir, fmt) { done, total, label ->
+                                if (total > 0) {
+                                    update {
+                                        it.copy(
+                                            progress = done.toFloat() / total,
+                                            phase = "Modpack " + title + ": " + (done + 1).coerceAtMost(total) + "/" + total + " — " + label,
+                                        )
+                                    }
+                                } else {
+                                    update { it.copy(phase = "Modpack " + title + ": " + label, progress = -1f) }
+                                }
+                            }
                         }
-                    }
-                    update {
-                        it.copy(
-                            phase = "Modpack " + title + " installed (" + installed + " files + overrides).",
-                            progress = 1f,
-                        )
+                        update {
+                            it.copy(
+                                phase = "Modpack " + title + " installed (" + installed + " files" +
+                                    (if (fmt == LocalPackFormat.MRPACK) " + overrides)." else ")."),
+                                progress = 1f,
+                            )
+                        }
+                        // File impor sementara di cache sudah selesai dipasang.
+                        runCatching { localFile.delete() }
+                    } else {
+                        update { it.copy(phase = "Downloading modpack " + title + " (.mrpack)…", progress = -1f) }
+                        val packDir = File(gameDir, "modpacks").apply { mkdirs() }
+                        val packFile = if (!request.modpackVersionId.isNullOrBlank()) {
+                            modrinth.downloadModpackVersionFile(request.modpackVersionId, packDir) { p ->
+                                update {
+                                    it.copy(
+                                        progress = p,
+                                        phase = "Modpack " + title + ": " + if (p >= 0f) (p * 100).toInt().toString() + "%" else "…",
+                                    )
+                                }
+                            }
+                        } else {
+                            modrinth.downloadLatestModpackFile(packId ?: "", entry.id, request.loader.name.lowercase(), packDir) { p ->
+                                update {
+                                    it.copy(
+                                        progress = p,
+                                        phase = "Modpack " + title + ": " + if (p >= 0f) (p * 100).toInt().toString() + "%" else "…",
+                                    )
+                                }
+                            }
+                        }
+                        // Pasang isi .mrpack: unduh semua file klien (mods, resourcepacks,
+                        // config, dll.) + salin overrides ke folder game instance.
+                        update { it.copy(phase = "Installing modpack " + title + " (mods + overrides)…", progress = -1f) }
+                        val installed = modrinth.installMrpack(packFile, gameDir) { done, total, label ->
+                            if (total > 0) {
+                                update {
+                                    it.copy(
+                                        progress = done.toFloat() / total,
+                                        phase = "Modpack " + title + ": " + (done + 1).coerceAtMost(total) + "/" + total + " — " + label,
+                                    )
+                                }
+                            } else {
+                                update { it.copy(phase = "Modpack " + title + ": " + label, progress = -1f) }
+                            }
+                        }
+                        update {
+                            it.copy(
+                                phase = "Modpack " + title + " installed (" + installed + " files + overrides).",
+                                progress = 1f,
+                            )
+                        }
                     }
                 }
                 repo.setStatus(inst.id, InstanceStatus.TERPASANG)

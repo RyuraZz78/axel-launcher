@@ -11,7 +11,7 @@ versi, atau keputusan teknis penting.**
   Kotlin + Jetpack Compose. Gaya PojavLauncher, tanpa root, semua perubahan bisa
   dibalik (tidak mengubah file sistem).
 - **Target pengguna**: HP Android 10+ (minSdk 26, targetSdk 28, compileSdk 35).
-- **Versi saat ini**: `0.9.55` (versionCode 66) — lihat `app/build.gradle.kts`.
+- **Versi saat ini**: `0.9.56` (versionCode 67) — lihat `app/build.gradle.kts`.
 - **Penyimpanan**: file Minecraft + instance disimpan di `Android/data`
   (`getExternalFilesDir(null)`), fallback `filesDir`; runtime JRE/.so tetap di
   `filesDir/runtime` (alasan dlopen). Migrasi sekali jalan dari `filesDir` lama
@@ -483,6 +483,8 @@ Lokasi data runtime: `filesDir/runtime/` (`jre8/`, `jre17/`, `jre21/`, `lwjgl-br
 - 0.9.54/65: **Tombol kustom dengan keybind** — bagian "Custom buttons (keybind)" di panel Kontrol (tab Kontrol & Setting): tombol `Add button` membuka dialog label (opsional, maks 10 karakter) + keybind; keybind bisa ditangkap dari keyboard fisik (keycode Android dipetakan ke keycode GLFW lewat `KeyBindings.fromAndroidKeyCode`) atau dipilih dari daftar preset (Space, Shift/Ctrl/Alt, Tab/Enter/Esc, F1–F12, A–Z, 0–9, tanda baca, panah, Home/End/PgUp/PgDn, Ins/Del); maksimal 12 tombol kustom (`MAX_CUSTOM_BUTTONS`). Model `@Serializable CustomButton(id, label, keyCode, offsetXFraction, offsetYFraction, sizeDp, opacity)` disimpan di prefs `axel_touch` key `customButtonsJson` (`ControlPrefs.loadCustomButtons/saveCustomButtons`, validasi + data rusak dibuang). `TouchOverlay` menerima `customButtons` + callback `onCustomButton/onSelectCustom/onCustomMove/selectedCustomId` dan menggambar `CustomOverlayButton` (label + nama tombol); pratinjau panel dan editor layar penuh bisa menggeser + mengatur ukuran (Reset Positions ikut mengembalikan posisi tombol kustom ke slot default); `GameScreen` mengirim keybind lewat `NativeBridge.sendInput(KEY_DOWN/KEY_UP, keyCode)` saat tombol ditekan/dilepas. ProGuard keep `CustomButton`. Cek statis kurung/string seimbang; belum dikompilasi/diuji di perangkat sampai CI hijau.
 
 - 0.9.55/66: fix kompilasi CI 0.9.54 — hapus import `androidx.compose.ui.input.key.nativeKeyEvent` di `ControlPanel.kt` (Unresolved reference; `nativeKeyEvent` adalah properti anggota `KeyEvent`, bukan extension). Cek statis kurung/string seimbang; belum dikompilasi/diuji di perangkat sampai CI hijau.
+
+- 0.9.56/67: **Ikon aplikasi baru** — logo "AX" merah di kotak gelap (dari `uploads/untitled.png`) dijadikan ikon launcher: PNG legacy `mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/ic_launcher.png` + `ic_launcher_round.png` (mask lingkaran) + `ic_launcher_foreground.png` (kanvas adaptive 108dp, logo 56dp di tengah), `mipmap-anydpi-v26/ic_launcher.xml` + `ic_launcher_round.xml` (background `@color/ic_launcher_background` #F44336 + foreground), `values/colors.xml`, manifest `android:icon="@mipmap/ic_launcher"` + `android:roundIcon="@mipmap/ic_launcher_round"`; vektor lama `drawable/ic_launcher.xml` dihapus. Cek statis: XML valid, dimensi PNG sesuai; belum dikompilasi/diuji di perangkat sampai CI hijau.
 
 ## 9. Alur Update di Folder Lokal
 

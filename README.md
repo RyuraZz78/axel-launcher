@@ -229,6 +229,10 @@ Ini bagian terpenting — jangan lewati sebelum menulis kode launch.
 ## 0.9.28 — Fix import MojangClient di panel Mainkan
 - Menambahkan import `MojangClient` yang hilang di `GameLaunchPanel.kt` (penyebab gagal kompilasi CI 0.9.27). Audit statis internal: import, tanda tangan fungsi, simbol JNI, dan keseimbangan kurung semua diverifikasi.
 
+## 0.9.56 — Ikon aplikasi baru (logo AX)
+- Ikon launcher diganti dengan logo "AX" merah di kotak gelap: PNG mipmap untuk semua densitas (48–192 px), ikon bulat, dan adaptive icon Android 8+ (background merah #F44336 + foreground logo) di `mipmap-anydpi-v26`.
+- Vektor lama `drawable/ic_launcher.xml` dihapus; manifest memakai `@mipmap/ic_launcher` dan `@mipmap/ic_launcher_round`.
+
 ## 0.9.55 — Fix kompilasi tombol kustom keybind
 - Menghapus import `nativeKeyEvent` yang tidak valid di `ControlPanel.kt` (properti anggota `KeyEvent`), penyebab gagal kompilasi CI 0.9.54.
 

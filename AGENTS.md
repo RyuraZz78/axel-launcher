@@ -11,7 +11,7 @@ versi, atau keputusan teknis penting.**
   Kotlin + Jetpack Compose. Gaya PojavLauncher, tanpa root, semua perubahan bisa
   dibalik (tidak mengubah file sistem).
 - **Target pengguna**: HP Android 10+ (minSdk 26, targetSdk 28, compileSdk 35).
-- **Versi saat ini**: `0.9.62` (versionCode 73) — lihat `app/build.gradle.kts`.
+- **Versi saat ini**: `0.9.63` (versionCode 74) — lihat `app/build.gradle.kts`.
 - **Penyimpanan**: file Minecraft + instance disimpan di `Android/data`
   (`getExternalFilesDir(null)`), fallback `filesDir`; runtime JRE/.so tetap di
   `filesDir/runtime` (alasan dlopen). Migrasi sekali jalan dari `filesDir` lama
@@ -243,27 +243,34 @@ Lokasi data runtime: `filesDir/runtime/` (`jre8/`, `jre17/`, `jre21/`, `lwjgl-br
    `status()`, `isJvmUsed()`, `sendInput(eventType, a, b, c)`; konstanta di `InputEvent`.
    Nama simbol JNI harus cocok dengan `Java_com_axel_launcher_feature_launch_nativebridge_NativeBridge_*`
    di C++ (`nativeStartGame`, `nativeStatus`, `nativeIsJvmUsed`, `nativeSendInput`).
-7. **`GameScreen`**: `SurfaceView` + `TouchOverlay`. Kamera gaya Pojav v3:
-   delta jari relatif * sensitivitas (1.4 * 1080/tinggi layar) menggerakkan
-   kursor GLFW lewat TOUCH_MOVE saja (tanpa TOUCH_DOWN/TOUCH_UP saat drag);
-   ketuk atau tahan layar TIDAK mengklik — klik kiri/kanan hanya lewat tombol
-   kontrol overlay ATTACK (MOUSE_DOWN/UP 0) dan INTERACT (MOUSE_DOWN/UP 1);
-   jumlah jari berubah/terangkat = lacak ulang tanpa lompatan (jari yang
+7. **`GameScreen`**: `SurfaceView` + `TouchOverlay`. Deteksi menu vs
+   in-game memakai status grab kursor GLFW: `CallbackBridge.onGrabStateChanged(Z)`
+   (dipanggil libpojavexec dari `nativeSetGrabbing`) menyimpan
+   `CallbackBridge.cursorGrabbed` (getter `isCursorGrabbed()`); true = kursor
+   di-grab = in-game, false = menu/GUI. Mode menu: sentuhan langsung = kursor
+   ke titik sentuh + TOUCH_DOWN (klik kiri), geser = TOUCH_MOVE menarik kursor
+   dengan tombol kiri tertahan (slider/tombol GUI terjangkau), lepas =
+   TOUCH_UP. Mode in-game: geser jari hanya memutar kamera (delta relatif *
+   sensitivitas 1.4 * 1080/tinggi layar lewat TOUCH_MOVE), ketukan TIDAK
+   pernah mengklik. Tidak ada tombol overlay ATTACK/INTERACT (dihapus dari enum
+   `OverlayFeature`, layout default, dan migrasi `ControlPrefs` versi 5).
+   Jumlah jari berubah/terangkat = lacak ulang tanpa lompatan (jari yang
    menahan tombol tidak mengganggu drag kamera). Menahan tombol overlay biasa
-   (mis. ATTACK/INTERACT) lalu menggeser jari melewati touch slop ikut
-   memutar kamera lewat callback `onCameraDrag` sambil tombol tetap ditekan
-   (aim/mining satu jari); `rotateCamera` memakai kursor GLFW bersama. Bar
-   status/Exit di atas layar DIHAPUS; saat status FINISHED GameScreen otomatis
-   memanggil onExit (kembali ke launcher); Back saat JVM berjalan membuka
-   konfirmasi keluar paksa. Tombol musik dalam game bisa digeser (posisi
-   fraksi layar disimpan di prefs axel_touch key musicPillX/musicPillY).
+   lalu menggeser jari melewati touch slop ikut memutar kamera lewat callback
+   `onCameraDrag` sambil tombol tetap ditekan; `rotateCamera` memakai kursor
+   GLFW bersama. Status bar & navigation bar disembunyikan otomatis (immersive
+   sticky) di dialog GameScreen dan di MainActivity, lalu disembunyikan ulang
+   lewat listener fokus window + insets bila muncul lagi. Bar status/Exit di
+   atas layar DIHAPUS; saat status FINISHED GameScreen otomatis memanggil
+   onExit (kembali ke launcher); Back saat JVM berjalan membuka konfirmasi
+   keluar paksa. Tombol musik dalam game bisa digeser (posisi fraksi layar
+   disimpan di prefs axel_touch key musicPillX/musicPillY).
    Tombol overlay → keycode GLFW: JUMP 32 (Space), SNEAK 340 (Left Shift),
    SPRINT 341 (Left Ctrl), INVENTORY 69 (E), HOTBAR 49 (1), CHAT 84 (T),
    DROP 81 (Q), PAUSE 256 (Esc), PERSPECTIVE 294 (F5), DEBUG 292 (F3),
    COMMAND 47 (/). Kontrol default: PAUSE, DEBUG, PERSPECTIVE, COMMAND,
-   JOYSTICK, ATTACK, INTERACT, JUMP, SNEAK, INVENTORY (plus SPRINT/DPAD/
-   CAMERA_GESTURE/CHAT/DROP opsional); joystick tidak berubah warna/ukuran
-   saat dipakai. Status bridge
+   JOYSTICK, JUMP, SNEAK, INVENTORY (plus SPRINT/DPAD/CAMERA_GESTURE/CHAT/DROP
+   opsional); joystick tidak berubah warna/ukuran saat dipakai. Status bridge
    dipoll tiap 500 ms; kegagalan ditampilkan jujur di kartu.
 
 ## 5. Aturan & Konvensi (WAJIB)
@@ -522,6 +529,7 @@ Lokasi data runtime: `filesDir/runtime/` (`jre8/`, `jre17/`, `jre21/`, `lwjgl-br
 - 0.9.61/72: **Ikon aplikasi dirapikan (terinspirasi sketsa AX pengguna)** - ikon digambar ulang: huruf kapital "AX" tegas bersudut membulat (A dengan crossbar + X dua sapuan melengkung) bergradien merah (#FF7868 -> #DE3228) di atas kartu slate gelap bergradien (#32404C -> #131920) dengan bingkai merah tipis untuk varian legacy/round; 15 PNG (ic_launcher, ic_launcher_round, ic_launcher_foreground pada mdpi..xxxhdpi) dirender ulang (supersampling 4x). Adaptive icon: `drawable/ic_launcher_background.xml` (shape gradient #32404C -> #131920, angle 315) dipakai sebagai background di `mipmap-anydpi-v26/ic_launcher.xml` + `ic_launcher_round.xml`; `colors.xml` ic_launcher_background jadi #232C35 (fallback). Manifest tetap `@mipmap/ic_launcher` + `@mipmap/ic_launcher_round`. Cek statis: XML valid, dimensi PNG sesuai; belum dikompilasi/diuji di perangkat sampai CI hijau.
 
 - 0.9.62/73: **Fix tidak bisa mengetuk tombol menu Minecraft** - di `GameScreen.kt` area kamera mendeteksi ketukan singkat tanpa geser (`moved <= viewConfiguration.touchSlop` dan bukan multi-touch): kursor GLFW dipindah ke titik ketuk lalu dikirim `TOUCH_DOWN` + `TOUCH_UP` (klik kiri tepat di posisi ketuk, `TOUCH_DOWN` memanggil `critical_send_cursor_pos` + `critical_send_mouse_button` kiri), sehingga tombol menu GUI (Singleplayer/Multiplayer/Settings/dll) bisa langsung disentuh; `cursorX`/`cursorY` lokal disamakan ke titik ketuk agar drag kamera berikutnya tidak melompat. Geser jari tetap hanya memutar kamera (`TOUCH_MOVE`); tombol overlay Attack/Interact tetap klik di posisi kursor saat ini; multi-touch tidak memicu klik. Cek statis kurung/string seimbang; belum dikompilasi/diuji di perangkat sampai CI hijau.
+- 0.9.63/74: **Deteksi menu vs in-game + sentuh adaptif + auto-hide status/nav bar + hapus tombol klik kiri/kanan** - `CallbackBridge.java` (ART) kini menyimpan `cursorGrabbed` dari `onGrabStateChanged(Z)` (dipanggil libpojavexec saat GLFW mengubah status grab kursor lewat `nativeSetGrabbing`) plus getter `isCursorGrabbed()` — deteksi ringan tanpa membaca memori game. `GameScreen.kt`: area kamera bercabang sesuai grab state — mode menu (tidak di-grab) mengirim kursor ke titik sentuh + `TOUCH_DOWN`, `TOUCH_MOVE` saat jari digeser (drag kursor/slider), `TOUCH_UP` saat dilepas; mode in-game (di-grab) hanya memutar kamera via `TOUCH_MOVE` dan ketukan TIDAK mengklik. Tombol `OverlayFeature.ATTACK`/`INTERACT` dihapus dari enum, layout default, ikon `TouchOverlay`, label `ControlPanel`, handler `GameScreen`, dan `ControlPrefs` naik ke versi 5 (reset sekali). Status bar & navbar disembunyikan otomatis dengan immersive sticky + disembunyikan ulang via listener fokus window & `setOnApplyWindowInsetsListener` di dialog GameScreen, dan `applyImmersiveMode()` di `MainActivity` (`onCreate` + `onWindowFocusChanged`). Cek statis kurung/string seimbang; belum dikompilasi/diuji di perangkat sampai CI hijau.
 
 ## 9. Alur Update di Folder Lokal
 

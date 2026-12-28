@@ -9,18 +9,19 @@ import kotlinx.serialization.Serializable
 /** Fitur overlay yang bisa ditampilkan/disembunyikan per tema & profil. */
 @Serializable
 enum class OverlayFeature {
-    JOYSTICK, DPAD, JUMP, SNEAK, SPRINT, ATTACK, INTERACT, CAMERA_GESTURE, INVENTORY,
+    JOYSTICK, DPAD, JUMP, SNEAK, SPRINT, CAMERA_GESTURE, INVENTORY,
     // Tombol tambahan yang bisa ditambahkan pengguna lewat menu Setting > Kontrol
     // atau tombol "Add button" di editor kontrol layar penuh.
     CHAT, DROP, PERSPECTIVE, PAUSE, DEBUG, COMMAND;
 
     companion object {
         /**
-         * Kontrol default: ESC, F3, F5, Command (/), joystick, klik kiri
-         * (Attack), klik kanan (Interact), lompat, jongkok, dan inventori.
+         * Kontrol default: ESC, F3, F5, Command (/), joystick, lompat,
+         * jongkok, dan inventori. Tidak ada tombol klik kiri/kanan — klik di
+         * menu Minecraft dilakukan langsung dengan menyentuh layar.
          */
         val defaultVisible: Set<OverlayFeature> = setOf(
-            JOYSTICK, ATTACK, INTERACT, JUMP, SNEAK, INVENTORY,
+            JOYSTICK, JUMP, SNEAK, INVENTORY,
             PAUSE, DEBUG, PERSPECTIVE, COMMAND,
         )
         /** Tombol opsional yang belum tampil default dan bisa ditambahkan pengguna. */
@@ -65,9 +66,6 @@ data class OverlayTheme(
         fun defaultLayout(): List<ControlButtonLayout> = listOf(
             // Joystick besar kiri-bawah.
             ControlButtonLayout(OverlayFeature.JOYSTICK, -0.68f, 0.16f, 160f),
-            // Klik kiri (Attack/pedang) & klik kanan (Interact/bidik).
-            ControlButtonLayout(OverlayFeature.ATTACK, 0.43f, 0.52f, 66f),
-            ControlButtonLayout(OverlayFeature.INTERACT, 0.84f, 0.62f, 72f),
             // Kolom kanan: Jump (↑), Sneak (↓).
             ControlButtonLayout(OverlayFeature.JUMP, 0.84f, -0.78f, 72f),
             ControlButtonLayout(OverlayFeature.SNEAK, 0.84f, -0.10f, 72f),

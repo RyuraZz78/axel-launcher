@@ -55,9 +55,23 @@ public final class CallbackBridge {
         nativeSurfaceRef = surface;
     }
 
+    /**
+     * Status grab kursor GLFW dari Minecraft: true = kursor di-grab
+     * (GLFW_CURSOR_DISABLED, sedang in-game), false = kursor bebas
+     * (menu/GUI/title screen). Dipakai GameScreen untuk membedakan mode
+     * sentuh menu vs in-game secara ringan tanpa membaca memori game.
+     */
+    public static volatile boolean cursorGrabbed = false;
+
     /** Dipanggil dari native saat status grab kursor berubah. */
     @SuppressWarnings("unused")
     public static void onGrabStateChanged(boolean grabbing) {
+        cursorGrabbed = grabbing;
+    }
+
+    /** Getter untuk Kotlin (GameScreen) agar status grab mudah dibaca. */
+    public static boolean isCursorGrabbed() {
+        return cursorGrabbed;
     }
 
     /** Dipanggil dari native saat input gamepad langsung diaktifkan. */

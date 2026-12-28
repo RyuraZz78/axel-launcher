@@ -4,6 +4,8 @@ import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import android.view.ViewTreeObserver
+import android.view.Window
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
@@ -21,6 +23,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -35,6 +38,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -48,6 +52,7 @@ import com.axel.launcher.feature.touchcontrol.TouchOverlay
 import com.axel.launcher.feature.ui.IconLabel
 import com.axel.launcher.feature.ui.MinimalIcon
 import com.axel.launcher.feature.ui.MinimalIconKind
+import org.lwjgl.glfw.CallbackBridge
 import kotlinx.coroutines.delay
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -61,11 +66,16 @@ import kotlin.math.roundToInt
  *  - Bila lib/native belum ada, startGame mengembalikan pesan BELUM_TERSEDIA
  *    atau melempar — pesan itu DITAMPILKAN apa adanya di atas surface.
  *    Tidak ada layar hitam yang berpura-pura menjadi game.
- *  - Drag di layar (area kamera) menggerakkan kamera dengan delta relatif
- *    gaya Pojav (TOUCH_MOVE). Ketukan singkat tanpa geser = klik kiri tepat
- *    di posisi ketuk (TOUCH_DOWN + TOUCH_UP) untuk menyentuh tombol menu
- *    Minecraft; klik kiri/kanan di posisi kursor tetap bisa lewat tombol
- *    kontrol (Attack/Interact).
+ *  - Deteksi menu vs in-game memakai status grab kursor GLFW dari
+ *    CallbackBridge.onGrabStateChanged (ringan, tanpa membaca memori game):
+ *    kursor bebas = menu/GUI, kursor di-grab = in-game.
+ *  - Di menu: sentuhan langsung menjadi kursor + klik kiri di titik sentuh
+ *    (geser = drag kursor dengan tombol kiri tertahan) sehingga semua tombol
+ *    dan slider Minecraft terjangkau.
+ *  - Di in-game: geser jari hanya memutar kamera dengan delta relatif gaya
+ *    Pojav (TOUCH_MOVE); ketukan tidak mengklik (tidak ada klik kiri/kanan).
+ *  - Status bar & navigation bar disembunyikan otomatis (immersive sticky)
+ *    dan disembunyikan ulang bila muncul lagi.
  *  - Tombol overlay meneruskan KEY_DOWN/KEY_UP (keycode GLFW) ke bridge.
  * Surface hanya hidup selama composable ini di komposisi; tidak disimpan.
  */
@@ -95,6 +105,7 @@ fun GameScreen(
         val view = LocalView.current
         DisposableEffect(Unit) {
             val window = (view.parent as? DialogWindowProvider)?.window
+            var focusListener: ViewTreeObserver.OnWindowFocusChangeListener? = null
             if (window != null) {
                 window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.BLACK))
                 window.setLayout(
@@ -109,11 +120,32 @@ fun GameScreen(
                         WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
                     window.attributes = attrs
                 }
-                val controller = WindowCompat.getInsetsController(window, window.decorView)
-                controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                controller.hide(WindowInsetsCompat.Type.systemBars())
+                hideSystemBars(window)
+                window.decorView.post { hideSystemBars(window) }
+                // Fokus kembali / status bar atau navbar muncul lagi (edge swipe,
+                // keyboard, notifikasi) -> sembunyikan ulang otomatis.
+                val listener = ViewTreeObserver.OnWindowFocusChangeListener { hasFocus ->
+                    if (hasFocus) hideSystemBars(window)
+                }
+                focusListener = listener
+                window.decorView.viewTreeObserver.addOnWindowFocusChangeListener(listener)
+                ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { _, insets ->
+                    if (insets.isVisible(WindowInsetsCompat.Type.systemBars())) {
+                        window.decorView.post { hideSystemBars(window) }
+                    }
+                    insets
+                }
             }
-            onDispose { /* jendela dialog ditutup; status bar activity kembali normal */ }
+            onDispose {
+                if (window != null) {
+                    runCatching {
+                        focusListener?.let {
+                            window.decorView.viewTreeObserver.removeOnWindowFocusChangeListener(it)
+                        }
+                        ViewCompat.setOnApplyWindowInsetsListener(window.decorView, null)
+                    }
+                }
+            }
         }
         GameScreenBody(
             args = args,
@@ -127,6 +159,13 @@ fun GameScreen(
             customButtons = customButtons,
         )
     }
+}
+
+/** Sembunyikan status bar & navigation bar dengan perilaku immersive sticky. */
+private fun hideSystemBars(window: Window) {
+    val controller = WindowCompat.getInsetsController(window, window.decorView)
+    controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+    controller.hide(WindowInsetsCompat.Type.systemBars())
 }
 
 @Composable
@@ -231,55 +270,70 @@ private fun GameScreenBody(
             },
             modifier = Modifier.fillMaxSize()
                 .onSizeChanged { screenHeightPx = it.height.toFloat() }
-                // Area kamera: geser jari = putar kamera (delta relatif gaya
-                // Pojav, TOUCH_MOVE). Ketukan singkat tanpa geser = klik kiri
-                // tepat di posisi ketuk (TOUCH_DOWN + TOUCH_UP) sehingga tombol
-                // menu Minecraft (Singleplayer/Multiplayer/Settings/dll) bisa
-                // langsung disentuh; tombol kontrol Attack/Interact tetap
-                // berfungsi untuk klik di posisi kursor saat ini.
+                // Area kamera adaptif memakai status grab kursor GLFW
+                // (CallbackBridge.onGrabStateChanged dari libpojavexec) —
+                // deteksi minimalis & ringan tanpa membaca memori game:
+                //  - kursor TIDAK di-grab (menu/GUI Minecraft): sentuhan langsung
+                //    = kursor pindah ke titik sentuh + klik kiri; geser jari
+                //    menarik kursor dengan tombol kiri tertahan (semua tombol,
+                //    slider, dan daftar GUI terjangkau).
+                //  - kursor DI-grab (in-game): geser jari hanya memutar kamera
+                //    (delta relatif gaya Pojav, TOUCH_MOVE); ketukan tidak
+                //    pernah mengklik (tidak ada klik kiri/kanan di game).
                 // Jari lain yang menahan tombol kontrol tidak mengganggu drag ini.
                 .pointerInput(winW, winH) {
-                    val tapSlop = viewConfiguration.touchSlop
                     val viewW = size.width.coerceAtLeast(1).toFloat()
                     val viewH = size.height.coerceAtLeast(1).toFloat()
+                    fun moveCursorTo(pos: Offset) {
+                        val nx = (pos.x / viewW).coerceIn(0f, 1f)
+                        val ny = (pos.y / viewH).coerceIn(0f, 1f)
+                        cursorX = nx * winW.toFloat()
+                        cursorY = ny * winH.toFloat()
+                        NativeBridge.sendInput(NativeBridge.InputEvent.TOUCH_MOVE, nx, ny, 0f)
+                    }
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
-                        val tapPosition = down.position
-                        var trackedId = down.id
-                        var lastPos = down.position
-                        var moved = 0f
-                        var multiTouch = false
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val pressedChanges = event.changes.filter { it.pressed }
-                            if (pressedChanges.size > 1) multiTouch = true
-                            val change = event.changes.firstOrNull { it.id == trackedId }
-                            if (change == null || !change.pressed) {
-                                // Jari yang dilacak terangkat: lanjutkan dengan
-                                // jari lain yang masih menekan area kamera tanpa
-                                // delta lompatan.
-                                val next = pressedChanges.firstOrNull() ?: break
-                                trackedId = next.id
-                                lastPos = next.position
-                                continue
+                        if (!CallbackBridge.isCursorGrabbed()) {
+                            // Mode menu/GUI: kursor ke titik sentuh lalu tombol
+                            // kiri ditekan; geser jari menggerakkan kursor;
+                            // lepas jari = klik selesai.
+                            val trackedId = down.id
+                            moveCursorTo(down.position)
+                            NativeBridge.sendInput(
+                                NativeBridge.InputEvent.TOUCH_DOWN,
+                                cursorX / winW.toFloat(), cursorY / winH.toFloat(), 0f,
+                            )
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == trackedId }
+                                if (change == null || !change.pressed) break
+                                moveCursorTo(change.position)
                             }
-                            val delta = change.position - lastPos
-                            lastPos = change.position
-                            if (delta.x != 0f || delta.y != 0f) {
-                                moved += hypot(delta.x, delta.y)
-                                rotateCamera(delta.x, delta.y)
-                            }
-                        }
-                        if (moved <= tapSlop && !multiTouch) {
-                            // Kursor GLFW dipindah ke titik ketuk lalu klik kiri
-                            // (menu/GUI Minecraft). Tracking kursor lokal ikut
-                            // disamakan agar drag berikutnya tidak melompat.
-                            val nx = (tapPosition.x / viewW).coerceIn(0f, 1f)
-                            val ny = (tapPosition.y / viewH).coerceIn(0f, 1f)
-                            cursorX = nx * winW.toFloat()
-                            cursorY = ny * winH.toFloat()
-                            NativeBridge.sendInput(NativeBridge.InputEvent.TOUCH_DOWN, nx, ny, 0f)
                             NativeBridge.sendInput(NativeBridge.InputEvent.TOUCH_UP, 0f, 0f, 0f)
+                        } else {
+                            // Mode in-game: tanpa klik, hanya gerak kamera.
+                            var trackedId = down.id
+                            var lastPos = down.position
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val pressedChanges = event.changes.filter { it.pressed }
+                                // Menu terbuka di tengah geser (mis. lewat ESC):
+                                // jari ini berhenti tanpa mengklik.
+                                if (!CallbackBridge.isCursorGrabbed()) break
+                                val change = event.changes.firstOrNull { it.id == trackedId }
+                                if (change == null || !change.pressed) {
+                                    // Jari yang dilacak terangkat: lanjutkan dengan
+                                    // jari lain yang masih menekan area kamera tanpa
+                                    // delta lompatan.
+                                    val next = pressedChanges.firstOrNull() ?: break
+                                    trackedId = next.id
+                                    lastPos = next.position
+                                    continue
+                                }
+                                val delta = change.position - lastPos
+                                lastPos = change.position
+                                if (delta.x != 0f || delta.y != 0f) rotateCamera(delta.x, delta.y)
+                            }
                         }
                     }
                 },
@@ -312,14 +366,6 @@ private fun GameScreenBody(
                     // Gerak & hotbar ditangani lewat onJoystick/onHotbarSlot.
                     OverlayFeature.JOYSTICK, OverlayFeature.DPAD,
                     OverlayFeature.CAMERA_GESTURE -> Unit
-                    OverlayFeature.ATTACK -> NativeBridge.sendInput(
-                        if (pressed) NativeBridge.InputEvent.MOUSE_DOWN else NativeBridge.InputEvent.MOUSE_UP,
-                        0f, 0f, 0f, // tombol kiri mouse
-                    )
-                    OverlayFeature.INTERACT -> NativeBridge.sendInput(
-                        if (pressed) NativeBridge.InputEvent.MOUSE_DOWN else NativeBridge.InputEvent.MOUSE_UP,
-                        1f, 0f, 0f, // tombol kanan mouse
-                    )
                     else -> {
                         // Keycode GLFW (dipakai LWJGL/Pojav).
                         val code: Int? = when (feature) {

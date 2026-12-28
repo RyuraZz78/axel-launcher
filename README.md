@@ -229,6 +229,13 @@ Ini bagian terpenting — jangan lewati sebelum menulis kode launch.
 ## 0.9.28 — Fix import MojangClient di panel Mainkan
 - Menambahkan import `MojangClient` yang hilang di `GameLaunchPanel.kt` (penyebab gagal kompilasi CI 0.9.27). Audit statis internal: import, tanda tangan fungsi, simbol JNI, dan keseimbangan kurung semua diverifikasi.
 
+## 0.9.63 — Deteksi menu vs in-game, hapus tombol klik kiri/kanan, auto-hide status/nav bar
+- **Deteksi menu vs game ringan**: status grab kursor GLFW dari Minecraft (via `CallbackBridge.onGrabStateChanged`) dibaca untuk membedakan menu/GUI dan in-game.
+- **Di menu bisa klik**: sentuhan langsung menggerakkan kursor ke titik sentuh lalu klik kiri; geser jari menarik kursor dengan tombol kiri tertahan sehingga semua tombol, slider, dan daftar GUI Minecraft terjangkau.
+- **Di game tidak bisa klik**: geser jari hanya memutar kamera; ketukan tidak pernah mengklik. Tombol overlay Attack/Interact (klik kiri/kanan) dihapus.
+- **Status bar & navbar otomatis tersembunyi** (immersive sticky) di launcher dan saat bermain, serta otomatis disembunyikan lagi bila sempat muncul.
+- Catatan jujur: perubahan lolos cek statis; kompilasi lewat GitHub Actions dan pengujian di HP tetap diperlukan.
+
 ## 0.9.62 — Fix ketukan tombol menu Minecraft
 - **Ketuk layar = klik kiri di posisi ketuk**: ketukan singkat di area layar kini memindahkan kursor ke titik ketuk lalu mengklik kiri, jadi tombol menu Minecraft (Singleplayer, Multiplayer, Settings, dll) bisa langsung disentuh. Geser jari tetap memutar kamera, dan tombol overlay Attack/Interact tetap berfungsi untuk klik kiri/kanan di posisi kursor.
 - Catatan jujur: perubahan lolos cek statis; kompilasi lewat GitHub Actions dan pengujian di HP tetap diperlukan.

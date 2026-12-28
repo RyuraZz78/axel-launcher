@@ -40,7 +40,7 @@ import kotlin.math.hypot
 
 /**
  * Overlay kontrol sentuh gaya Bedrock (joystick/area gerak besar di kiri,
- * tombol aksi berikon Sprint/Attack/Jump/Sneak/Interact, hotbar 1–9 di bawah).
+ * tombol aksi berikon Sprint/Jump/Sneak/Inventory, hotbar 1–9 di bawah).
  * Tampilan murni: event diteruskan lewat [onButton] (tekan/lepas tombol),
  * [onJoystick] (vektor gerak -1..1 untuk joystick/d-pad), dan [onHotbarSlot]
  * (slot 1–9). Pemetaan ke input game (LWJGL bridge) ada di feature/launch.
@@ -66,7 +66,7 @@ fun TouchOverlay(
     /**
      * Jari digeser saat sebuah tombol sedang ditekan (dx, dy dalam piksel
      * layar): dipakai untuk memutar kamera sambil tombol tetap aktif
-     * (mis. tahan Attack lalu geser untuk aim/mining).
+     * lalu geser jari untuk memutar kamera sambil tombol tetap ditekan).
      */
     onCameraDrag: ((Float, Float) -> Unit)? = null,
     /** Slot hotbar 1..9 ditekan. */
@@ -257,7 +257,7 @@ private fun OverlayButton(
             }
         }
     } else {
-        // Tombol biasa: tekan = tombol aktif (mis. mouse kiri Attack). Bila jari
+        // Tombol biasa: tekan = tombol aktif (mis. tombol lompat). Bila jari
         // digeser melewati touch slop, gerakan itu juga memutar kamera sambil
         // tombol tetap ditekan — memudahkan aim/mining dengan satu jari.
         Modifier.pointerInput(feature, dragMode) {
@@ -460,13 +460,6 @@ private fun OverlayIcon(feature: OverlayFeature, color: Color, modifier: Modifie
                     line(0.02f, -0.30f, 0.30f, 0f)
                     line(0.30f, 0f, 0.02f, 0.30f)
                 }
-                OverlayFeature.ATTACK -> {
-                    // Pedang: bilah diagonal, pelindung, gagang, ujung.
-                    poly(0.42f, -0.44f, 0.34f, -0.20f, 0.10f, 0.04f, -0.10f, -0.16f, 0.14f, -0.40f)
-                    line(-0.22f, -0.10f, 0.02f, 0.14f, s * 0.10f)
-                    line(-0.16f, 0.08f, -0.40f, 0.32f, s * 0.11f)
-                    drawCircle(color, s * 0.065f, p(-0.42f, 0.34f))
-                }
                 OverlayFeature.JUMP -> {
                     // Panah atas + garis bawah.
                     poly(
@@ -482,15 +475,6 @@ private fun OverlayIcon(feature: OverlayFeature, color: Color, modifier: Modifie
                         0f, 0.44f, 0.34f, 0.08f, 0.14f, 0.08f, 0.14f, -0.20f,
                         -0.14f, -0.20f, -0.14f, 0.08f, -0.34f, 0.08f,
                     )
-                }
-                OverlayFeature.INTERACT -> {
-                    // Bidikan: empat garis pendek mengarah ke tengah + titik pusat.
-                    val w = s * 0.10f
-                    line(-0.40f, 0f, -0.14f, 0f, w)
-                    line(0.40f, 0f, 0.14f, 0f, w)
-                    line(0f, -0.40f, 0f, -0.14f, w)
-                    line(0f, 0.40f, 0f, 0.14f, w)
-                    drawCircle(color, s * 0.09f, Offset(cx, cy))
                 }
                 OverlayFeature.INVENTORY -> {
                     // Peti: kotak + garis tutup + kait.

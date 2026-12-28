@@ -155,7 +155,10 @@ Ini bagian terpenting — jangan lewati sebelum menulis kode launch.
      `<gameDir>/logs/axel-jvm.log`.
    Yang belum ada di repo ini: uji di perangkat nyata (build lewat GitHub
    Actions, diuji di HP pengguna). Runtime bawaan berisi JRE17 (untuk
-   MC ≤ 1.20.4) dan JRE21 (untuk MC ≥ 1.20.5), hanya arm64-v8a.
+   MC ≤ 1.20.4) dan JRE21 (untuk MC ≥ 1.20.5), hanya arm64-v8a. JRE8
+   (untuk MC ≤ 1.16.5 seperti 1.12) diunduh otomatis dari rilis
+   AngelAuraMC `download_jre8` sesuai ABI (rilis JRE8 repo Pojav lama
+   berisi library iOS/macOS `.dylib`, bukan Android).
 2. **Performa & kompatibilitas rendahan.** Banyak mod/loader berat,
    shader, dan versi MC terbaru tidak akan jalan mulus di HP low-end;
    beberapa tidak jalan sama sekali (butuh OpenGL 3.2+/4.x murni,
@@ -226,6 +229,13 @@ Ini bagian terpenting — jangan lewati sebelum menulis kode launch.
 
 ## 0.9.28 — Fix import MojangClient di panel Mainkan
 - Menambahkan import `MojangClient` yang hilang di `GameLaunchPanel.kt` (penyebab gagal kompilasi CI 0.9.27). Audit statis internal: import, tanda tangan fungsi, simbol JNI, dan keseimbangan kurung semua diverifikasi.
+
+## 0.9.48 — Fix Minecraft 1.12 keluar sendiri & ukuran instance 0.0 MB
+
+- **Java 8 untuk Minecraft lama**: MC ≤ 1.16.5 (termasuk 1.12) ditulis untuk Java 8. Aplikasi kini mengunduh **JRE8 Android** otomatis (per-ABI: arm64/arm/x86_64/x86, dari rilis `AngelAuraMC/angelauramc-openjdk-build` tag `download_jre8` ke `runtime/jre8/`) saat `version.json` meminta Java ≤ 8, dan memilih JVM sesuai kebutuhan versi (JRE8 / JRE17 / JRE21).
+- **Peluncuran versi lama**: library `org.lwjgl*` Mojang tidak lagi dimasukkan ke classpath (Pojav sudah membawa LWJGL fork + kompatibilitas LWJGL2 di `lwjgl-glfw-classes.jar`), dan argumen game versi lama kini diambil dari `minecraftArguments` dengan placeholder `${...}` yang diganti dengan benar.
+- **Size 0.0 MB**: pil ukuran instance kini menjumlahkan folder instance + file Minecraft bersama (`<versi>`, `assets`, `libraries`) yang dipakai versi tersebut.
+- Runtime bawaan `assets/pojav-runtime` (JRE17/JRE21 + bridge arm64-v8a) tetap dibundel utuh. Catatan jujur: perubahan lolos cek statis, belum dikompilasi/diuji di perangkat sampai CI hijau.
 
 ## 0.9.47 — Penghematan ukuran & pembersihan kode mati
 

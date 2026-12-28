@@ -106,9 +106,22 @@ class InstanceRepository(
         }.getOrDefault(0L)
     }
 
-    /** Ukuran total folder instance di disk (byte). */
+    /**
+     * Ukuran total instance di disk (byte): folder instance sendiri + file
+     * Minecraft bersama yang dipakai versi itu (<minecraftRoot>/<versi>,
+     * assets, libraries) bila tersedia. File bersama dihitung penuh per
+     * instance agar angka "Size" tidak 0 hanya karena game/ masih kosong.
+     */
     suspend fun instanceSizeBytes(id: String): Long = withContext(io) {
-        dirSizeSync(instanceDir(id))
+        val own = dirSizeSync(instanceDir(id))
+        val versionId = get(id)?.minecraftVersion
+        val root = minecraftRoot
+        val shared = if (root != null && !versionId.isNullOrBlank()) {
+            dirSizeSync(File(root, versionId)) +
+                dirSizeSync(File(root, "assets")) +
+                dirSizeSync(File(root, "libraries"))
+        } else 0L
+        own + shared
     }
 
     /** Instance lain yang memakai versi Minecraft yang sama (selain [excludeId]). */

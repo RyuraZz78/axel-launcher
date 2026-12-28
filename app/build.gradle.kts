@@ -20,8 +20,8 @@ android {
         // targetSdk >= 29. PojavLauncher memakai angka yang sama untuk alasan ini.
         // compileSdk tetap 35; APK ini di-sideload, bukan untuk Play Store.
         targetSdk = 28
-        versionCode = 58
-        versionName = "0.9.47"
+        versionCode = 59
+        versionName = "0.9.48"
         // Jembatan JNI (app/src/main/cpp): libaxelbridge.so dibangun dengan NDK.
         // OpenJDK-Android & bridge LWJGL tetap artefak terpisah yang dipasok ke
         // filesDir/runtime/ saat runtime — TIDAK dibundel di APK ini.

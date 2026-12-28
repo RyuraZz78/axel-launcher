@@ -68,6 +68,23 @@ class PojavRuntimeInstaller(
         "https://github.com/PojavLauncherTeam/android-openjdk-build-multiarch/" +
             "releases/download/jre17-ec28559/${jreFileName()}"
 
+    /**
+     * Nama file JRE8 Android (build AngelAuraMC untuk Pojav/Amethyst), per-arsitektur.
+     * Rilis jre8-40df388 di repo Pojav lama ternyata berisi library iOS/macOS (.dylib),
+     * jadi dipakai rilis Android dari repo penerus Pojav (AngelAuraMC/angelauramc-openjdk-build).
+     */
+    fun jre8FileName(): String = when (archForDevice()) {
+        "arm64" -> "jre8-android-arm64.tar.xz"
+        "arm" -> "jre8-android-arm.tar.xz"
+        "x86_64" -> "jre8-android-x86_64.tar.xz"
+        else -> "jre8-android-x86.tar.xz"
+    }
+
+    /** URL JRE8 Android — wajib untuk Minecraft 1.16.5 dan lebih lama (mis. 1.12). */
+    fun jre8DownloadUrl(): String =
+        "https://github.com/AngelAuraMC/angelauramc-openjdk-build/" +
+            "releases/download/download_jre8/${jre8FileName()}"
+
     /** APK PojavLauncher resmi (tag gladiolus) — sumber bridge otomatis. */
     fun pojavApkDownloadUrl(): String = POJAV_APK_URL
 
@@ -110,6 +127,7 @@ class PojavRuntimeInstaller(
 
     val jreDir: File get() = File(runtimeRoot, "jre17")
     val jre21Dir: File get() = File(runtimeRoot, "jre21")
+    val jre8Dir: File get() = File(runtimeRoot, "jre8")
     val jre21Marker: File get() = File(jre21Dir, ".axel-jre21-installed")
     val lwjglDir: File get() = File(runtimeRoot, "lwjgl-bridge")
 
@@ -220,6 +238,12 @@ class PojavRuntimeInstaller(
         )
         if (c.any { it.exists() && it.length() > 0 }) return true
         return jre21Dir.walkTopDown().any { it.isFile && it.name == "libjvm.so" && it.length() > 0 }
+    }
+
+    /** JRE8 terpasang di runtime/jre8? (untuk Minecraft 1.16.5 dan lebih lama). */
+    fun isJre8Installed(): Boolean {
+        if (!jre8Dir.exists()) return false
+        return jre8Dir.walkTopDown().any { it.isFile && it.name == "libjvm.so" && it.length() > 0 }
     }
 
     /** JRE terpasang & berisi libjvm.so? (struktur tar.xz Pojav: lib/server/libjvm.so) */
@@ -364,39 +388,52 @@ class PojavRuntimeInstaller(
             }
     }
 
-    /**
-     * Unduh JRE17 Pojav resmi (streaming) lalu ekstrak tar.xz ke runtime/jre17/.
-     * [onProgress] 0..1 (-1 tak diketahui). Mengembalikan banyaknya file yang diekstrak.
-     */
+    /** Unduh JRE17 Pojav resmi (streaming) lalu ekstrak ke runtime/jre17/. */
     suspend fun downloadAndInstallJre(onProgress: (Float) -> Unit = {}): Int = withContext(io) {
-        val url = jreDownloadUrl()
-        val tarFile = File(runtimeRoot, jreFileName()).apply { parentFile?.mkdirs() }
-        val req = Request.Builder().url(url)
-            .header("User-Agent", UA)
-            .header("Accept", "application/octet-stream")
-            .get().build()
-        http.newCall(req).execute().use { resp ->
-            check(resp.isSuccessful) { "Pojav JRE download HTTP ${resp.code}" }
-            val body = resp.body ?: error("Empty body from the Pojav JRE GitHub release")
-            val total = body.contentLength().takeIf { it > 0 } ?: -1L
-            BufferedInputStream(body.byteStream(), 64 * 1024).use { input ->
-                FileOutputStream(tarFile).use { out ->
-                    val buf = ByteArray(64 * 1024)
-                    var done = 0L
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        out.write(buf, 0, n)
-                        done += n
-                        if (total > 0) onProgress(done.toFloat() / total) else onProgress(-1f)
+        downloadTarXz(jreDownloadUrl(), jreFileName(), jreDir, onProgress)
+    }
+
+    /**
+     * Unduh JRE8 Android (streaming) lalu ekstrak ke runtime/jre8/.
+     * Wajib untuk Minecraft 1.16.5 dan lebih lama (mis. 1.12);
+     * tersedia untuk arm64, arm, x86_64, dan x86.
+     */
+    suspend fun downloadAndInstallJre8(onProgress: (Float) -> Unit = {}): Int = withContext(io) {
+        downloadTarXz(jre8DownloadUrl(), jre8FileName(), jre8Dir, onProgress)
+    }
+
+    private suspend fun downloadTarXz(
+        url: String, fileName: String, dest: File, onProgress: (Float) -> Unit,
+    ): Int {
+        val tarFile = File(runtimeRoot, fileName).apply { parentFile?.mkdirs() }
+        try {
+            val req = Request.Builder().url(url)
+                .header("User-Agent", UA)
+                .header("Accept", "application/octet-stream")
+                .get().build()
+            http.newCall(req).execute().use { resp ->
+                check(resp.isSuccessful) { "Pojav JRE download HTTP ${resp.code}" }
+                val body = resp.body ?: error("Empty body from the Pojav JRE GitHub release")
+                val total = body.contentLength().takeIf { it > 0 } ?: -1L
+                BufferedInputStream(body.byteStream(), 64 * 1024).use { input ->
+                    FileOutputStream(tarFile).use { out ->
+                        val buf = ByteArray(64 * 1024)
+                        var done = 0L
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            out.write(buf, 0, n)
+                            done += n
+                            if (total > 0) onProgress(done.toFloat() / total) else onProgress(-1f)
+                        }
                     }
                 }
             }
+            return extractTarXz(tarFile, dest)
+        } finally {
+            tarFile.delete()
         }
-        val count = extractTarXz(tarFile, jreDir)
-        tarFile.delete()
-        count
     }
 
     /**

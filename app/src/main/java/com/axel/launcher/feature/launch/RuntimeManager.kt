@@ -43,6 +43,8 @@ data class RuntimeStatus(
     val bridgeLibraryLoaded: Boolean = false,
     /** JVM Minecraft sudah pernah dibuat di proses ini; tidak bisa dibuat ulang tanpa force stop. */
     val jvmUsed: Boolean = false,
+    /** Versi Java yang dibutuhkan version.json (1.12 = 8, 1.17-1.20.4 = 17, 1.20.5+ = 21). */
+    val requiredJava: Int = 17,
 ) {
     /** Semua file Mojang lengkap? (bukan berarti bisa jalan — lihat blok di bawah) */
     val mojangFilesComplete: Boolean
@@ -61,7 +63,15 @@ data class RuntimeStatus(
         if (!assetsOk) add("Mojang assets (objects)")
         if (!librariesOk) add("Mojang libraries")
         if (!nativesOk) add("linux natives")
-        if (!androidJvmPresent) add("OpenJDK for Android (JVM) — download Pojav JRE17")
+        if (!androidJvmPresent) {
+            add(
+                when {
+                    requiredJava <= 8 -> "OpenJDK for Android (JVM) — download Pojav JRE8 (required by this Minecraft version)"
+                    requiredJava >= 21 -> "OpenJDK for Android (JVM) — Pojav JRE21"
+                    else -> "OpenJDK for Android (JVM) — download Pojav JRE17"
+                }
+            )
+        }
         if (!lwjglBridgePresent) add("Pojav bridge (libpojavexec + LWJGL + GL4ES) — import the official PojavLauncher APK")
         if (androidJvmPresent && lwjglBridgePresent && !bridgeLibraryLoaded) {
             add("libaxelbridge.so (JNI) is not loaded — build it with the NDK (app/src/main/cpp)")
@@ -95,21 +105,29 @@ class RuntimeManager(
         }
         val assetsOk = assetsDir.listFiles()?.any { it.isDirectory && it.listFiles()?.isNotEmpty() == true } == true
         val librariesOk = libsDir.listFiles()?.isNotEmpty() == true
-        // Runtime Pojav: JRE17 (.tar.xz resmi) di runtime/jre17, LWJGL di runtime/lwjgl-bridge.
+        val detail: MojangVersionDetail? = runCatching {
+            Json { ignoreUnknownKeys = true }
+                .decodeFromString<MojangVersionDetail>(versionJson.readText())
+        }.getOrNull()
+        val expectedMain = detail?.mainClass?.takeIf { it.isNotBlank() } ?: "net.minecraft.client.main.Main"
+        // Versi lama tanpa field javaVersion (mis. 1.12) ditulis untuk Java 8;
+        // 1.17-1.20.4 butuh Java 17; 1.20.5+ butuh Java 21.
+        val requiredJava = detail?.javaVersion?.majorVersion ?: if (detail != null) 8 else 17
+        // Runtime Pojav: JRE8/JRE17/JRE21 di runtime/<nama>, LWJGL di runtime/lwjgl-bridge.
         // Jalur lama runtime/jvm (berisi file .so) tetap diakui demi kompatibilitas impor sebelumnya.
-        val pojavJreOk = pojavInstaller?.isJreInstalled() == true || pojavInstaller?.isJre21Installed() == true
+        val jre8Ok = pojavInstaller?.isJre8Installed() == true
+        val jre17Ok = pojavInstaller?.isJreInstalled() == true
+        val jre21Ok = pojavInstaller?.isJre21Installed() == true
+        val pojavJreOk = when {
+            requiredJava <= 8 -> jre8Ok
+            requiredJava >= 21 -> jre21Ok
+            else -> jre17Ok || jre21Ok
+        }
         val jvmDir = File(runtimeRoot, "jvm")
         val legacyJvmOk = jvmDir.listFiles()?.any { it.name.endsWith(".so") } == true
         // Bridge yang dianggap siap untuk benar-benar bermain adalah bridge Pojav
         // lengkap (libpojavexec.so + libgl4es_114.so + lwjgl-glfw-classes.jar).
         val pojavBridgeOk = pojavInstaller?.isPojavBridgeInstalled() == true
-        // client.jar harus benar-benar berisi kelas utama dari version.json —
-        // file > 0 byte hasil unduhan terputus/HTML error tidak cukup.
-        val expectedMain = runCatching {
-            Json { ignoreUnknownKeys = true }
-                .decodeFromString<MojangVersionDetail>(versionJson.readText())
-                .mainClass
-        }.getOrNull()?.takeIf { it.isNotBlank() } ?: "net.minecraft.client.main.Main"
         val clientJarOk = jar.exists() && jar.length() > 0 && jarContainsClass(jar, expectedMain)
         // Muat libaxelbridge.so sekarang (aman & lazy) supaya status jujur: tanpa
         // this bridgeLibraryLoaded would stay false and the Play button would never appear.
@@ -125,6 +143,7 @@ class RuntimeManager(
             lwjglBridgePresent = pojavBridgeOk,
             bridgeLibraryLoaded = NativeBridge.isLibraryLoaded,
             jvmUsed = NativeBridge.isJvmUsed(),
+            requiredJava = requiredJava,
         )
     }
 
@@ -247,6 +266,11 @@ class RuntimeManager(
             for (lib in detail.libraries) {
                 val parts = lib.name.split(":")
                 if (parts.size < 3) continue
+                // Pojav membawa LWJGL sendiri: lwjgl-glfw-classes.jar berisi LWJGL3 GLFW
+                // + lapisan kompatibilitas LWJGL2 (lwjglx). Library org.lwjgl* Mojang
+                // (mis. lwjgl 2.9.4 untuk 1.12) TIDAK boleh ikut classpath agar tidak
+                // menimpa kelas fork Pojav atau memanggil native LWJGL2 yang tidak ada.
+                if (parts[0].startsWith("org.lwjgl")) continue
                 // Entri ber-classifier (group:artifact:version:natives-linux) adalah
                 // jar natives untuk diekstrak ke natives-linux, BUKAN entri classpath.
                 // Tanpa ini, bukan hanya warning palsu muncul — jar utama yang tidak
@@ -302,8 +326,10 @@ class RuntimeManager(
 
         if (loaderMainClass != null) mainClass = loaderMainClass!!
 
-                // JVM home: JRE17 Pojav bila ada; kalau tidak, layout lama runtime/jvm.
-        val requiredJava = detail?.javaVersion?.majorVersion ?: 17
+        // JVM home: pilih JRE sesuai kebutuhan versi Minecraft (version.json).
+        // Versi lama tanpa javaVersion (mis. 1.12) butuh Java 8; 1.17-1.20.4 Java 17;
+        // 1.20.5+ Java 21. Cadangan: JRE lain bila yang utama tidak terpasang.
+        val requiredJava = detail?.javaVersion?.majorVersion ?: if (detail != null) 8 else 17
         fun findJvmIn(dir: File): String? {
             val cands = listOf(
                 File(dir, "lib/server/libjvm.so"),
@@ -317,17 +343,26 @@ class RuntimeManager(
             cands.firstOrNull { it.exists() && it.length() > 0 }?.let { return it.absolutePath }
             return dir.walkTopDown().firstOrNull { it.isFile && it.name == "libjvm.so" && it.length() > 0 }?.absolutePath
         }
+        val jre8Home = File(runtimeRoot, "jre8")
         val jre17Home = File(runtimeRoot, "jre17")
         val jre21Home = File(runtimeRoot, "jre21")
+        val jre8Lib = findJvmIn(jre8Home)
         val jre17Lib = findJvmIn(jre17Home)
         val jre21Lib = findJvmIn(jre21Home)
         val jvmHome = when {
+            requiredJava <= 8 && jre8Lib != null -> jre8Home
             requiredJava >= 21 && jre21Lib != null -> jre21Home
+            requiredJava <= 8 && jre17Lib != null -> jre17Home
             jre17Lib != null -> jre17Home
             jre21Lib != null -> jre21Home
+            jre8Lib != null -> jre8Home
             else -> File(runtimeRoot, "jvm")
         }
-        if (requiredJava > 17 && jre21Lib == null) {
+        if (requiredJava <= 8 && jre8Lib == null) {
+            warnings += "This version needs Java 8 but JRE8 is not installed — download Pojav JRE8 in the Play panel; " +
+                "Java 17/21 will make Minecraft $versionId exit immediately."
+        }
+        if (requiredJava >= 21 && jre21Lib == null) {
             warnings += "This version needs Java $requiredJava but JRE21 is not installed — it may fail to load."
         }
         if (installer?.isPojavBridgeInstalled() != true) {
@@ -456,7 +491,32 @@ class RuntimeManager(
         val jvmArgs = baseJvmArgs + loaderJvmArgs + userJvmArgs + pojavArgs
 
         // Argumen game: bentuk yang dibaca net.minecraft.client.main.Main.
-        val gameArgs = listOf(
+        // Versi lama (<= 1.12, tanpa blok "arguments") memakai string minecraftArguments
+        // dengan placeholder ${...}; versi modern memakai daftar argumen standar.
+        val legacyGameArgs: List<String>? = detail?.minecraftArguments?.takeIf { it.isNotBlank() }?.let { tmpl ->
+            val values = mapOf(
+                "auth_player_name" to username.ifBlank { "Steve" },
+                "version_name" to versionId,
+                "game_directory" to gameDir.absolutePath,
+                "assets_root" to assetsDir.absolutePath,
+                "game_assets" to assetsDir.absolutePath,
+                "assets_index_name" to assetIndexId,
+                "auth_uuid" to uuid.ifBlank { "00000000-0000-0000-0000-000000000000" },
+                "auth_access_token" to accessToken.ifBlank { "0" },
+                "auth_session" to ("token:" + accessToken.ifBlank { "0" } + ":" + uuid.ifBlank { "00000000-0000-0000-0000-000000000000" }),
+                "user_type" to userType.ifBlank { "legacy" },
+                "version_type" to "release",
+                "user_properties" to "{}",
+                "profile_name" to username.ifBlank { "Steve" },
+            )
+            tmpl.split(Regex("\\s+")).filter { it.isNotEmpty() }.map { token ->
+                // Ganti per-token agar path dengan spasi tetap satu argumen.
+                Regex("\\$\\{([a-zA-Z0-9_]+)\\}").replace(token) { m ->
+                    values[m.groupValues[1]] ?: m.value
+                }
+            }
+        }
+        val gameArgs = (legacyGameArgs ?: listOf(
             "--username", username.ifBlank { "Steve" },
             "--version", versionId,
             "--gameDir", gameDir.absolutePath,
@@ -466,7 +526,7 @@ class RuntimeManager(
             "--accessToken", accessToken.ifBlank { "0" },
             "--userType", userType.ifBlank { "legacy" },
             "--versionType", "release",
-        ) + (loaderProfile?.takeIf { it.minecraftVersion == versionId }?.gameArgs ?: emptyList())
+        )) + (loaderProfile?.takeIf { it.minecraftVersion == versionId }?.gameArgs ?: emptyList())
 
         // AXEL_* = kontrak dengan axel_bridge.cpp. Sisanya environment proses untuk
         // JRE Pojav, disamakan dengan JREUtils.setJavaEnvironment (gl4es + GLFW stub).

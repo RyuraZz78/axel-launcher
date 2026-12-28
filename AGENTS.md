@@ -11,7 +11,7 @@ versi, atau keputusan teknis penting.**
   Kotlin + Jetpack Compose. Gaya PojavLauncher, tanpa root, semua perubahan bisa
   dibalik (tidak mengubah file sistem).
 - **Target pengguna**: HP Android 10+ (minSdk 26, targetSdk 28, compileSdk 35).
-- **Versi saat ini**: `0.9.47` (versionCode 58) — lihat `app/build.gradle.kts`.
+- **Versi saat ini**: `0.9.48` (versionCode 59) — lihat `app/build.gradle.kts`.
 - **Penyimpanan**: file Minecraft + instance disimpan di `Android/data`
   (`getExternalFilesDir(null)`), fallback `filesDir`; runtime JRE/.so tetap di
   `filesDir/runtime` (alasan dlopen). Migrasi sekali jalan dari `filesDir` lama
@@ -106,13 +106,20 @@ PANDUAN-PUSH.md                      panduan unggah ke GitHub
 
 ## 4. Arsitektur Peluncuran (v0.9.24, mesin Axel + bridge Pojav)
 
-Lokasi data runtime: `filesDir/runtime/` (`jre17/`, `lwjgl-bridge/`,
+Lokasi data runtime: `filesDir/runtime/` (`jre8/`, `jre17/`, `jre21/`, `lwjgl-bridge/`,
 `lwjgl-bridge/jars/`). File game: `filesDir/...` sesuai `MojangClient`/panel.
 
 1. **JRE17 OpenJDK-Android** (`PojavRuntimeInstaller.downloadAndInstallJre`):
    unduh `.tar.xz` resmi per-ABI (arm64/x86_64/arm/x86), ekstrak streaming
    dengan `TarReader` + `XZInputStream` ke `runtime/jre17/` (flatten satu folder
    pembungkus). `libjvm.so` ada di `jre17/lib/server/`.
+   - **JRE8 Android** (`PojavRuntimeInstaller.downloadAndInstallJre8`, wajib untuk
+     MC ≤ 1.16.5 seperti 1.12): diunduh streaming per-ABI dari rilis
+     `AngelAuraMC/angelauramc-openjdk-build`
+     (`download_jre8/jre8-android-{arm64,arm,x86_64,x86}.tar.xz`; rilis
+     `jre8-40df388` repo Pojav lama ternyata berisi library iOS/macOS `.dylib`)
+     lalu diekstrak ke `runtime/jre8/` (`lib/aarch64/server/libjvm.so`).
+     Tidak dibundel di APK.
 2. **Impor APK Pojav** (`importPojavApk`): salin APK ke cache, pindai 2 kali
    dengan `java.util.zip.ZipFile`:
    - `lib/<abi>/*.so` (ABI perangkat diprioritaskan) → `runtime/lwjgl-bridge/` datar
@@ -129,20 +136,27 @@ Lokasi data runtime: `filesDir/runtime/` (`jre17/`, `lwjgl-bridge/`,
    `version.json` (`jarContainsClass`, ZipFile), bukan sekadar > 0 byte;
    `jvmUsed` = `NativeBridge.isJvmUsed()` (`nativeIsJvmUsed` di C++, true bila
    `g_vmCreated`/`g_pojav.vmStarted`); `playable` false saat `jvmUsed` dan UI panel
-   Mainkan menampilkan instruksi force stop.
+   Mainkan menampilkan instruksi force stop. `requiredJava` diambil dari
+   `version.json` `javaVersion.majorVersion` (tanpa field = 8 untuk json lama);
+   JVM dianggap ada hanya bila JRE yang sesuai terpasang (≤8 → JRE8, ≥21 → JRE21,
+   lainnya JRE17/JRE21).
 4. **`RuntimeManager.buildLaunchSpec()`**: menyusun dari `version.json` resmi:
    - classpath: `lwjgl-glfw-classes.jar` **paling depan**, jar lain di
      `lwjgl-bridge/**`, client.jar (hanya bila berisi kelas utama, kalau tidak
      warning minta unduh ulang), library Maven Mojang yang lolos rule linux
      dan ada di disk. Entri ber-classifier `group:artifact:version:natives-linux`
      dilewati (natives, bukan classpath; tidak memunculkan warning palsu).
+     Library `org.lwjgl*` Mojang dilewati karena Pojav sudah membawa LWJGL fork +
+     lapisan kompatibilitas LWJGL2 (lwjglx) di `lwjgl-glfw-classes.jar`.
    - argumen JVM: opsi instance dari `profile.jvmArgs` (hanya yang diawali `-`, bukan
      `--`; opsi yang ditimpa dibuang) + opsi wajib Pojav (`-Djava.home`,
      `-Duser.home`, `-Dos.name=Linux`, `-Dos.version=Android-<REL>`,
      `-Dorg.lwjgl.opengl.libname=libgl4es_114.so`, `-Dorg.lwjgl.freetype.libname=…`,
      `-Dglfwstub.windowWidth/Height/initEgl=false`, `-Djna.boot.library.path`,
      `-Dlog4j2.formatMsgNoLookups=true`, `-XX:ActiveProcessorCount`, dst).
-   - argumen game: `--username --version --gameDir --assetsDir --assetIndex --uuid
+   - argumen game: versi lama (≤1.12) memakai `minecraftArguments` dari version.json
+     dengan placeholder `${...}` yang diganti per-token; versi modern memakai
+     `--username --version --gameDir --assetsDir --assetIndex --uuid
      --accessToken --userType --versionType release`. Parameter opsional `accessToken`/
      `uuid`/`userType` (default offline: uuid nol, `0`, `legacy`); akun Microsoft
      memakai token MC asli, UUID profil, dan `msa`.
@@ -264,7 +278,9 @@ Lokasi data runtime: `filesDir/runtime/` (`jre17/`, `lwjgl-bridge/`,
 ## 6. Batasan & Hal yang Belum Selesai
 
 - Runtime bawaan APK berisi JRE17 + JRE21 (arm64-v8a); ABI lain mengunduh JRE
-  dari GitHub Pojav.
+  dari GitHub Pojav. JRE8 untuk MC ≤1.16.5 (mis. 1.12) diunduh terpisah dari
+  rilis AngelAuraMC (semua ABI) karena rilis JRE8 repo Pojav lama berisi `.dylib`
+  iOS/macOS, bukan `.so` Android.
 - Renderer: **OpenGL ES 3 via GL4ES** (`opengles3`) default, `opengles2`
   tersedia. Opsi Vulkan/Zink di Setting bersifat eksperimental dan belum ada
   library Zink yang dibundel.
@@ -449,6 +465,8 @@ Lokasi data runtime: `filesDir/runtime/` (`jre17/`, `lwjgl-bridge/`,
 - 0.9.46/57: SELURUH teks UI, pesan error, notifikasi, dan status JNI (prefix STARTING/PREPARING/LOADING_JVM/CREATING_JVM/RUNNING/FINISHED/FAILED/NOT_AVAILABLE/ALREADY_RUNNING/FALLBACK + `Ready.`) diganti ke bahasa Inggris; semua emoji UI diganti ikon vektor minimalis buatan sendiri di `feature/ui/MinimalIcons.kt` (`MinimalIcon`, `IconLabel`, enum `MinimalIconKind`). Teks "geser untuk memutar", paragraf RAM/resolusi/FPS di wizard, dan disclaimer YouTube Music dihapus. Kontrol overlay `FLY` dan `HOTBAR` dihapus dari `OverlayFeature` (migrasi `ControlPrefs` ke layout/fitur versi 3, nilai lama dibuang lewat `coerceInputValues`); hotbar Minecraft kini bisa diketuk langsung di zona transparan bawah-tengah layar (9 kolom → key 1–9). `GameScreen` tetap menerima prefix status lama untuk kompatibilitas. Cek statis kurung/string; belum dikompilasi/diuji di perangkat.
 
 - 0.9.47/58: penghematan ukuran & pembersihan kode mati — file tak terpakai `feature/music/MusicStreamResolver.kt` dan `feature/modrinth/DownloadQueue.kt` dihapus; dependency tak terpakai `navigation-compose` dan `media3-session` dihapus dari `app/build.gradle.kts`/`libs.versions.toml`; build debug kini R8 (`isMinifyEnabled = true`, `isShrinkResources = true`, `proguard-rules.pro`) dengan keep rule tambahan untuk model serialisasi `OverlayFeature`/`ControlButtonLayout`/`OverlayTheme`/`Fabric*`/`LoaderProfile`; helper `labelFor` yang tak terpakai di `TouchOverlay.kt` dihapus. Runtime bawaan `assets/pojav-runtime/` (JRE17/JRE21 + bridge arm64-v8a) TETAP dibundel utuh di APK dan `installBundledRuntime` tidak diubah. Cek statis kurung/string; belum dikompilasi/diuji di perangkat sampai CI hijau.
+
+- 0.9.48/59: perbaikan Minecraft 1.12 keluar sendiri + Size 0.0 MB — Minecraft ≤1.16.5 butuh Java 8, jadi ditambah dukungan **JRE8 Android** (`PojavRuntimeInstaller.downloadAndInstallJre8` + `jre8Dir`/`isJre8Installed`; URL per-ABI dari rilis `AngelAuraMC/angelauramc-openjdk-build` tag `download_jre8`, diverifikasi berisi `lib/aarch64/server/libjvm.so` Java 8u482; rilis `jre8-40df388` repo Pojav lama ternyata berisi `.dylib` macOS/iOS sehingga tidak dipakai). `RuntimeStatus` menambah `requiredJava` dari `version.json` (`javaVersion.majorVersion`, json lama tanpa field = 8); `status()` mewajibkan JRE yang sesuai; `buildLaunchSpec` memilih `runtime/jre8` untuk ≤8 / JRE21 untuk ≥21 / JRE17 default + warning jujur bila JRE kurang, melewati library `org.lwjgl*` Mojang (Pojav sudah membawa fork LWJGL3 + lwjglx LWJGL2 di `lwjgl-glfw-classes.jar`), dan mengekspansi `minecraftArguments` (placeholder `${...}` diganti per-token) untuk versi lama; `GameLaunchPanel` mengunduh JRE8 otomatis saat `requiredJava ≤ 8` dan label tombol menyesuaikan; `InstanceRepository.instanceSizeBytes` kini menghitung folder instance + file Minecraft bersama (`minecraftRoot/<versi>`, `assets`, `libraries`) sehingga pil Size tidak 0.0 MB. Cek statis kurung/string seimbang; belum dikompilasi/diuji di perangkat sampai CI hijau.
 
 ## 9. Alur Update di Folder Lokal
 

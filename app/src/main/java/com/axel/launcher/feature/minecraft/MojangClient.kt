@@ -41,6 +41,7 @@ import java.util.concurrent.atomic.AtomicInteger
     val id: String = "",
     val type: String = "release",
     val mainClass: String = "",
+    val minecraftArguments: String = "",
     val downloads: MojangDownloads? = null,
     val assetIndex: MojangAssetIndexRef? = null,
     val libraries: List<MojangLibrary> = emptyList(),

@@ -570,18 +570,25 @@ private fun readGuiScale(gameDir: String?, winW: Int, winH: Int): Int {
     val auto = autoGuiScale(winW, winH)
     if (gameDir.isNullOrBlank()) return auto
     val options = java.io.File(gameDir, "options.txt")
-    val saved: Int? = runCatching<Int?> {
-        if (!options.isFile) return@runCatching null
-        options.bufferedReader().use { reader ->
-            while (true) {
-                val line = reader.readLine() ?: return@use null
-                if (line.startsWith("guiScale:")) {
-                    return@use line.substringAfter("guiScale:").trim().toIntOrNull()
+    var saved: Int? = null
+    try {
+        if (options.isFile) {
+            options.bufferedReader().use { reader ->
+                var line = reader.readLine()
+                while (line != null) {
+                    if (line.startsWith("guiScale:")) {
+                        saved = line.substringAfter("guiScale:").trim().toIntOrNull()
+                        break
+                    }
+                    line = reader.readLine()
                 }
             }
         }
-    }.getOrNull()
-    return if (saved != null && saved > 0) saved.coerceIn(1, 16) else auto
+    } catch (_: Exception) {
+        saved = null
+    }
+    val scale = saved
+    return if (scale != null && scale > 0) scale.coerceIn(1, 16) else auto
 }
 
 /** Format durasi ms menjadi mm:ss untuk panel musik di game. */

@@ -57,7 +57,7 @@ object InstanceDownloader {
         // Satu unduhan pada satu waktu agar file bersama (minecraftRoot) tidak rebutan.
         val prev = job
         if (prev?.isActive == true) return
-        val initial = DownloadState(request = request, phase = "Menyiapkan unduhan…")
+        val initial = DownloadState(request = request, phase = "Preparing download…")
         _state.value = initial
         job = scope.launch {
             // Tunggu sisa pembersihan unduhan sebelumnya (bila baru dibatalkan) agar
@@ -73,7 +73,7 @@ object InstanceDownloader {
                 _state.value = block(cur)
             }
             try {
-                val inst = repo.get(request.instanceId) ?: error("Instance tidak ditemukan.")
+                val inst = repo.get(request.instanceId) ?: error("Instance not found.")
                 repo.setStatus(inst.id, InstanceStatus.MENGUNDUH)
                 val entry = MojangVersionEntry(
                     id = request.versionId, type = request.versionType, url = request.versionUrl,
@@ -84,11 +84,11 @@ object InstanceDownloader {
                 val detail = mojang.fetchVersionDetail(entry)
                 val assetsDir = File(minecraftRoot, "assets")
                 val libsDir = File(minecraftRoot, "libraries")
-                update { it.copy(phase = "Mengunduh assets Mojang…", progress = -1f) }
+                update { it.copy(phase = "Downloading Mojang assets…", progress = -1f) }
                 mojang.downloadAssets(detail, assetsDir) { d, t ->
                     update { it.copy(phase = "Assets " + d + "/" + t, progress = if (t > 0) d.toFloat() / t else -1f) }
                 }
-                update { it.copy(phase = "Mengunduh libraries Mojang…", progress = -1f) }
+                update { it.copy(phase = "Downloading Mojang libraries…", progress = -1f) }
                 mojang.downloadLibraries(detail, libsDir) { d, t ->
                     update { it.copy(phase = "Libraries " + d + "/" + t, progress = if (t > 0) d.toFloat() / t else -1f) }
                 }
@@ -100,7 +100,7 @@ object InstanceDownloader {
                 }
                 val lv = request.loaderVersion
                 if (request.loader != LoaderType.VANILLA && !lv.isNullOrBlank()) {
-                    update { it.copy(phase = "Memasang " + request.loader.name + " " + lv + "…", progress = -1f) }
+                    update { it.copy(phase = "Installing " + request.loader.name + " " + lv + "…", progress = -1f) }
                     val instanceRoot = File(repo.instanceDir(inst.id), "loaderlibs").apply { mkdirs() }
                     val profile = when (request.loader) {
                         LoaderType.FABRIC -> loaderClient.installFabric(entry.id, lv, libsDir) { f, p ->
@@ -115,14 +115,14 @@ object InstanceDownloader {
                         LoaderType.NEOFORGE -> loaderClient.installNeoForge(entry.id, lv, libsDir, instanceRoot) { f, p ->
                             update { it.copy(phase = "NeoForge: " + f, progress = p) }
                         }
-                        LoaderType.VANILLA -> error("vanilla tidak masuk cabang loader")
+                        LoaderType.VANILLA -> error("vanilla does not enter the loader branch")
                     }
                     loaderClient.saveProfile(repo.instanceDir(inst.id), profile)
                 }
                 val packId = request.modpackProjectId
                 if (packId != null) {
                     val title = request.modpackTitle ?: packId
-                    update { it.copy(phase = "Mengunduh modpack " + title + " (.mrpack)…", progress = -1f) }
+                    update { it.copy(phase = "Downloading modpack " + title + " (.mrpack)…", progress = -1f) }
                     val packDir = File(repo.gameDir(inst.id), "modpacks").apply { mkdirs() }
                     modrinth.downloadLatestModpackFile(packId, entry.id, request.loader.name.lowercase(), packDir) { p ->
                         update {
@@ -135,18 +135,18 @@ object InstanceDownloader {
                 }
                 repo.setStatus(inst.id, InstanceStatus.TERPASANG)
                 repo.refreshModCount(inst.id)
-                update { it.copy(phase = "Selesai — instance terpasang.", progress = 1f, running = false, done = true, error = null) }
+                update { it.copy(phase = "Done — instance installed.", progress = 1f, running = false, done = true, error = null) }
             } catch (ce: CancellationException) {
                 withContext(NonCancellable) {
                     runCatching {
                         repo.setStatus(
                             request.instanceId, InstanceStatus.MENGUNDUH,
-                            "Unduhan dibatalkan — file .part disimpan untuk dilanjutkan.",
+                            "Download cancelled — .part files kept for resuming.",
                         )
                     }
                 }
                 _state.value = (_state.value ?: initial).copy(
-                    phase = "Dibatalkan. File sementara dipertahankan — tekan Lanjutkan / Coba Lagi untuk melanjutkan.",
+                    phase = "Cancelled. Temporary files kept — press Resume / Retry to continue.",
                     progress = -1f, running = false, cancelled = true, done = false,
                 )
                 throw ce
@@ -155,8 +155,8 @@ object InstanceDownloader {
                     runCatching { repo.setStatus(request.instanceId, InstanceStatus.RUSAK, e.message) }
                 }
                 _state.value = (_state.value ?: initial).copy(
-                    phase = "Berhenti karena error.", progress = -1f, running = false,
-                    error = "Gagal memasang: " + (e.message ?: "kesalahan tidak diketahui"),
+                    phase = "Stopped due to an error.", progress = -1f, running = false,
+                    error = "Install failed: " + (e.message ?: "unknown error"),
                 )
             }
         }

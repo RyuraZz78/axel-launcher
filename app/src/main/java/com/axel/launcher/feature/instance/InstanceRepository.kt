@@ -83,7 +83,7 @@ class InstanceRepository(
         val canonicalRoot = instancesRoot.canonicalFile
         val canonicalTarget = target.canonicalFile
         require(canonicalTarget.path.startsWith(canonicalRoot.path + File.separator)) {
-            "Path instance tidak aman untuk dihapus: " + id
+            "Unsafe instance path for deletion: " + id
         }
         val freed = dirSizeSync(target)
         if (target.exists()) {
@@ -93,7 +93,7 @@ class InstanceRepository(
                 target.walkBottomUp().forEach { f -> runCatching { f.setWritable(true); f.delete() } }
             }
             check(!target.exists()) {
-                "Sebagian file instance tidak bisa dihapus: " + target.absolutePath
+                "Some instance files could not be deleted: " + target.absolutePath
             }
         }
         freed
@@ -226,7 +226,7 @@ class InstanceRepository(
     }
 
     suspend fun exportInstance(id: String, dest: File) = withContext(io) {
-        requireNotNull(get(id)) { "Instance tidak ditemukan: $id" }
+        requireNotNull(get(id)) { "Instance not found: $id" }
         dest.parentFile?.mkdirs()
         val tmp = File(dest.parentFile, dest.name + ".part")
         val src = instanceDir(id)
@@ -241,12 +241,12 @@ class InstanceRepository(
             }
         }
         if (dest.exists()) dest.delete()
-        check(tmp.renameTo(dest)) { "Gagal menulis export: " + dest.name }
+        check(tmp.renameTo(dest)) { "Failed to write export: " + dest.name }
         dest
     }
 
     suspend fun importInstance(zipFile: File, newName: String? = null): Instance = withContext(io) {
-        require(zipFile.exists() && zipFile.length() > 0) { "File import kosong atau tidak ada." }
+        require(zipFile.exists() && zipFile.length() > 0) { "Import file is empty or missing." }
         val newId = UUID.randomUUID().toString()
         val targetRoot = instanceDir(newId).apply { mkdirs() }
         val canonicalRoot = targetRoot.canonicalPath
@@ -256,7 +256,7 @@ class InstanceRepository(
                 val rel = entry.name.replace('\\', '/').trimStart('/')
                 val dest = File(targetRoot, rel)
                 require(dest.canonicalPath.startsWith(canonicalRoot + File.separator) || dest.canonicalPath == canonicalRoot) {
-                    "Entry zip tidak aman: " + entry.name
+                    "Unsafe zip entry: " + entry.name
                 }
                 if (!entry.isDirectory) {
                     dest.parentFile?.mkdirs()
@@ -266,9 +266,9 @@ class InstanceRepository(
             }
         }
         val metaFile = File(targetRoot, "instance.json")
-        require(metaFile.exists()) { "Zip tidak berisi instance.json — bukan export instance Axel." }
+        require(metaFile.exists()) { "Zip does not contain instance.json — not an Axel instance export." }
         val meta = runCatching { json.decodeFromString<Instance>(metaFile.readText()) }
-            .getOrElse { throw IllegalStateException("instance.json rusak: " + it.message) }
+            .getOrElse { throw IllegalStateException("corrupt instance.json: " + it.message) }
         val imported = meta.copy(id = newId, name = newName?.ifBlank { null } ?: meta.name,
             lastPlayedAtEpochMs = null, totalPlaytimeSeconds = 0)
         saveLocked(imported)
@@ -276,17 +276,17 @@ class InstanceRepository(
     }
 
     suspend fun inspect(id: String): InstanceRepairReport = withContext(io) {
-        val inst = get(id) ?: throw IllegalStateException("Instance tidak ditemukan: $id")
+        val inst = get(id) ?: throw IllegalStateException("Instance not found: $id")
         val problems = mutableListOf<String>()
         val fixed = mutableListOf<String>()
-        if (!File(instanceDir(id), "instance.json").exists()) problems += "instance.json hilang"
+        if (!File(instanceDir(id), "instance.json").exists()) problems += "instance.json is missing"
         listOf("game", "game/mods", "game/config", "game/saves", "game/resourcepacks", "game/shaderpacks", "game/screenshots")
             .forEach { rel ->
                 val d = File(instanceDir(id), rel)
-                if (!d.exists()) { d.mkdirs(); fixed += "Membuat folder " + rel }
+                if (!d.exists()) { d.mkdirs(); fixed += "Created folder " + rel }
             }
         if (inst.loader != LoaderType.VANILLA && !loaderProfileFile(id).exists()) {
-            problems += "Profil loader (" + inst.loader + ") belum terpasang — jalankan Perbaiki untuk mengunduhnya ulang."
+            problems += "Loader profile (" + inst.loader + ") is not installed — run Repair to download it again."
         }
         InstanceRepairReport(inst, problems, fixed)
     }

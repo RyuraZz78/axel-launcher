@@ -82,26 +82,26 @@ fun MicrosoftLoginDialog(
         error = null
         copied = false
         busy = true
-        status = "Meminta kode login ke Microsoft…"
+        status = "Requesting a login code from Microsoft…"
         job = scope.launch {
             try {
                 val info = MicrosoftAuth.requestDeviceCode()
                 device = info
-                status = "Buka halaman Microsoft lalu masukkan kode di bawah."
+                status = "Open the Microsoft page and enter the code below."
                 val account = MicrosoftAuth.pollAndSignIn(info)
-                status = "Berhasil masuk sebagai " + account.username + "."
+                status = "Signed in as " + account.username + "."
                 device = null
                 busy = false
                 onMicrosoftAccount(account)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: MicrosoftAuthException) {
-                error = e.message ?: "Login Microsoft gagal."
+                error = e.message ?: "Microsoft login failed."
                 status = null
                 device = null
                 busy = false
             } catch (e: Exception) {
-                error = "Login Microsoft gagal: " + (e.message ?: "kesalahan tidak diketahui")
+                error = "Microsoft login failed: " + (e.message ?: "unknown error")
                 status = null
                 device = null
                 busy = false
@@ -111,24 +111,24 @@ fun MicrosoftLoginDialog(
 
     AlertDialog(
         onDismissRequest = { cancelLogin(); onDismiss() },
-        title = { Text("Akun Minecraft") },
+        title = { Text("Minecraft Account") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 if (msAccount != null) {
-                    Text("Login sebagai", style = MaterialTheme.typography.labelMedium,
+                    Text("Signed in as", style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(msAccount.username, style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold)
-                    Text("Akun Microsoft · online", style = MaterialTheme.typography.bodySmall,
+                    Text("Microsoft account · online", style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(10.dp))
                     OutlinedButton(onClick = { cancelLogin(); onLogoutMicrosoft() }) {
-                        Text("Keluar dari Microsoft")
+                        Text("Sign out of Microsoft")
                     }
                     Spacer(Modifier.height(12.dp))
                 } else {
                     Text(
-                        "Masuk dengan akun Microsoft yang memiliki Minecraft: Java Edition.",
+                        "Sign in with a Microsoft account that owns Minecraft: Java Edition.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -136,10 +136,10 @@ fun MicrosoftLoginDialog(
                     val code = device
                     if (!busy) {
                         Button(onClick = { startMicrosoftLogin() }, modifier = Modifier.fillMaxWidth()) {
-                            Text("Login dengan Microsoft")
+                            Text("Login with Microsoft")
                         }
                     } else if (code != null) {
-                        Text("1. Buka halaman berikut dan masukkan kode:",
+                        Text("1. Open the following page and enter the code:",
                             style = MaterialTheme.typography.bodySmall)
                         Spacer(Modifier.height(4.dp))
                         Text(
@@ -156,13 +156,13 @@ fun MicrosoftLoginDialog(
                             Button(onClick = {
                                 clipboard.setText(AnnotatedString(code.userCode))
                                 copied = true
-                            }) { Text(if (copied) "Tersalin" else "Salin kode") }
+                            }) { Text(if (copied) "Copied" else "Copy code") }
                             OutlinedButton(onClick = {
                                 val opened = runCatching {
                                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(code.verificationUri)))
                                 }.isSuccess
-                                if (!opened) error = "Tidak ada browser. Buka " + code.verificationUri + " secara manual."
-                            }) { Text("Buka browser") }
+                                if (!opened) error = "No browser found. Open " + code.verificationUri + " manually."
+                            }) { Text("Open browser") }
                         }
                     }
                     if (busy) {
@@ -170,10 +170,10 @@ fun MicrosoftLoginDialog(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             CircularProgressIndicator(Modifier.size(16.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text(status ?: "Menunggu login…", style = MaterialTheme.typography.bodySmall)
+                            Text(status ?: "Waiting for login…", style = MaterialTheme.typography.bodySmall)
                         }
                         Spacer(Modifier.height(6.dp))
-                        TextButton(onClick = { cancelLogin() }) { Text("Batalkan login") }
+                        TextButton(onClick = { cancelLogin() }) { Text("Cancel login") }
                     }
                 }
 
@@ -185,15 +185,15 @@ fun MicrosoftLoginDialog(
 
                 if (msAccount == null) {
                     Spacer(Modifier.height(14.dp))
-                    Text("Atau main offline", style = MaterialTheme.typography.labelLarge,
+                    Text("Or play offline", style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold)
-                    Text("Nama dipakai sebagai nama player & avatar.",
+                    Text("The name is used as the player name & avatar.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(6.dp))
                     OutlinedTextField(
                         value = draft, onValueChange = { draft = it.take(16) },
-                        label = { Text("Nama player offline") }, singleLine = true,
+                        label = { Text("Offline player name") }, singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Spacer(Modifier.height(6.dp))
@@ -203,13 +203,13 @@ fun MicrosoftLoginDialog(
                             onOfflineName(draft.ifBlank { "Steve" })
                         },
                         modifier = Modifier.fillMaxWidth(),
-                    ) { Text("Pakai akun offline") }
+                    ) { Text("Use offline account") }
                 }
             }
         },
         confirmButton = {},
         dismissButton = {
-            TextButton(onClick = { cancelLogin(); onDismiss() }) { Text("Tutup") }
+            TextButton(onClick = { cancelLogin(); onDismiss() }) { Text("Close") }
         },
     )
 }

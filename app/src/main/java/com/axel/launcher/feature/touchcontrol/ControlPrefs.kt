@@ -18,10 +18,10 @@ object ControlPrefs {
     private const val KEY_FEATURES = "features"
     private const val KEY_LAYOUT_VERSION = "layoutVersion"
     private const val KEY_FEATURES_VERSION = "featuresVersion"
-    /** Versi 2: tata letak default baru (gaya joystick Bedrock) + ATTACK/INTERACT. */
-    private const val LAYOUT_VERSION = 2
-    private const val FEATURES_VERSION = 2
-    private val json = Json { ignoreUnknownKeys = true }
+    /** Versi 3: kontrol FLY & HOTBAR overlay dihapus; hotbar diketuk langsung di layar. */
+    private const val LAYOUT_VERSION = 3
+    private const val FEATURES_VERSION = 3
+    private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
 
     fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -61,13 +61,12 @@ object ControlPrefs {
         val saved = p.getStringSet(KEY_FEATURES, null) ?: return OverlayFeature.defaultVisible
         val features = OverlayFeature.entries.filter { it.name in saved }.toSet()
         if (p.getInt(KEY_FEATURES_VERSION, 1) < FEATURES_VERSION) {
-            // Migrasi: tambahkan tombol baru (Attack & Interact) ke fitur pengguna lama.
-            val migrated = features + OverlayFeature.ATTACK + OverlayFeature.INTERACT
+            // Migrasi v3: FLY & HOTBAR overlay dihapus; fitur lain yang dipilih pengguna dipertahankan.
             p.edit()
-                .putStringSet(KEY_FEATURES, migrated.map { it.name }.toSet())
+                .putStringSet(KEY_FEATURES, features.map { it.name }.toSet())
                 .putInt(KEY_FEATURES_VERSION, FEATURES_VERSION)
                 .apply()
-            return migrated
+            return features
         }
         return features
     }

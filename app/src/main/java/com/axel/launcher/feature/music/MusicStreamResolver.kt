@@ -26,8 +26,8 @@ data class TrackMetadata(val title: String, val artist: String? = null, val dura
 class StubMusicStreamResolver : MusicStreamResolver {
     override suspend fun resolveAudioStream(trackIdOrQuery: String): String =
         throw UnsupportedOperationException(
-            "MusicStreamResolver belum diimplementasikan. Isi dengan extractor " +
-            "YouTube Music Anda sendiri (perhatikan ToS YouTube) atau sumber audio lokal.")
+            "MusicStreamResolver is not implemented yet. Provide your own " +
+            "YouTube Music extractor (mind YouTube's ToS) or a local audio source.")
 
     override suspend fun metadata(trackIdOrQuery: String): TrackMetadata? =
         TrackMetadata(title = trackIdOrQuery)

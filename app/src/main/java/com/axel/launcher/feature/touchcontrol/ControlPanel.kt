@@ -21,6 +21,9 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.axel.launcher.feature.ui.IconLabel
+import com.axel.launcher.feature.ui.MinimalIcon
+import com.axel.launcher.feature.ui.MinimalIconKind
 
 /**
  * Panel kustomisasi kontrol sentuh:
@@ -48,11 +51,11 @@ fun ControlPanel(
     val onThemeState = rememberUpdatedState(onThemeChanged)
 
     Column(modifier.fillMaxWidth()) {
-        Text("Kustomisasi Kontrol Sentuh", style = MaterialTheme.typography.titleMedium,
+        Text("Touch Controls", style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
         Spacer(Modifier.height(4.dp))
         Text(
-            "Tekan & geser tombol untuk memindahkan posisi (langsung mengikuti jari). Perubahan tersimpan otomatis.",
+            "Press and drag buttons to move them (they follow your finger). Changes are saved automatically.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -60,10 +63,10 @@ fun ControlPanel(
         Button(
             onClick = { editorOpen = true },
             modifier = Modifier.fillMaxWidth(),
-        ) { Text("⛶ Atur Kontrol di Layar Penuh") }
+        ) { IconLabel(MinimalIconKind.EXPAND, "Full-Screen Control Editor") }
         Spacer(Modifier.height(10.dp))
 
-        Text("Tema", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
+        Text("Theme", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
         Spacer(Modifier.height(6.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OverlayTheme.all.forEach { t ->
@@ -85,7 +88,7 @@ fun ControlPanel(
         }
 
         Spacer(Modifier.height(8.dp))
-        Text("Ukuran tombol JUMP: ${jumpSize.toInt()}dp", style = MaterialTheme.typography.labelLarge,
+        Text("JUMP button size: ${jumpSize.toInt()}dp", style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurface)
         Slider(
             value = jumpSize,
@@ -96,7 +99,7 @@ fun ControlPanel(
             },
             valueRange = 48f..110f,
         )
-        Text("Transparansi: ${(opacity * 100).toInt()}%", style = MaterialTheme.typography.labelLarge,
+        Text("Opacity: ${(opacity * 100).toInt()}%", style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurface)
         Slider(
             value = opacity,
@@ -107,7 +110,7 @@ fun ControlPanel(
         )
 
         Spacer(Modifier.height(4.dp))
-        Text("Tambah / hapus tombol", style = MaterialTheme.typography.labelLarge,
+        Text("Show / hide buttons", style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurface)
         Spacer(Modifier.height(6.dp))
         val mainFeatures = OverlayFeature.entries.filterNot { it in OverlayFeature.extraButtons }
@@ -124,7 +127,7 @@ fun ControlPanel(
             }
             Spacer(Modifier.height(4.dp))
         }
-        Text("Tombol tambahan", style = MaterialTheme.typography.labelMedium,
+        Text("Extra buttons", style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(4.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -140,11 +143,11 @@ fun ControlPanel(
 
         Spacer(Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Pratinjau", style = MaterialTheme.typography.labelLarge,
+            Text("Preview", style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
             OutlinedButton(onClick = {
                 onThemeChanged(theme.copy(layouts = OverlayTheme.defaultLayout()))
-            }) { Text("Reset posisi") }
+            }) { Text("Reset positions") }
         }
         Spacer(Modifier.height(6.dp))
         var lastPressed by remember { mutableStateOf("") }
@@ -153,7 +156,7 @@ fun ControlPanel(
                 .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.97f), RoundedCornerShape(16.dp)),
         ) {
             Text(
-                "Pratinjau area game",
+                "Game area preview",
                 Modifier.align(Alignment.TopCenter).padding(top = 10.dp),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -163,15 +166,15 @@ fun ControlPanel(
                 visibleFeatures = visibleFeatures,
                 onButton = { feature, pressed ->
                     if (feature == OverlayFeature.JOYSTICK || feature == OverlayFeature.DPAD) {
-                        if (!pressed) lastPressed = featureLabel(feature) + " dilepas"
+                        if (!pressed) lastPressed = featureLabel(feature) + " released"
                     } else {
-                        lastPressed = featureLabel(feature) + if (pressed) " ditekan" else " dilepas"
+                        lastPressed = featureLabel(feature) + if (pressed) " pressed" else " released"
                     }
                 },
                 onJoystick = { dx, dy ->
-                    lastPressed = "Arah: x=" + ((dx * 10).toInt() / 10f) + " y=" + ((dy * 10).toInt() / 10f)
+                    lastPressed = "Direction: x=" + ((dx * 10).toInt() / 10f) + " y=" + ((dy * 10).toInt() / 10f)
                 },
-                onHotbarSlot = { slot -> lastPressed = "Slot hotbar " + slot + " dipilih" },
+                onHotbarSlot = { slot -> lastPressed = "Hotbar slot " + slot + " selected" },
                 onMove = { feature, dx, dy ->
                     val t = themeState.value
                     val cur = t.layouts.firstOrNull { it.feature == feature }
@@ -276,7 +279,7 @@ private fun ControlFullscreenEditor(
                 Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            "Atur Kontrol — Layar Penuh",
+                            "Control Editor — Full Screen",
                             color = Color.White,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
@@ -285,21 +288,21 @@ private fun ControlFullscreenEditor(
                         OutlinedButton(onClick = {
                             onThemeChanged(theme.copy(layouts = OverlayTheme.defaultLayout()))
                             selected = null
-                        }) { Text("Reset Posisi", color = Color.White) }
+                        }) { Text("Reset Positions", color = Color.White) }
                         Spacer(Modifier.width(8.dp))
-                        Button(onClick = onDismiss) { Text("✓ Selesai") }
+                        Button(onClick = onDismiss) { IconLabel(MinimalIconKind.CHECK, "Done", tint = MaterialTheme.colorScheme.onPrimary) }
                     }
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Geser tombol untuk memindah posisi. Tombol terpilih bisa diatur ukurannya.",
+                        "Drag buttons to move them. The selected button's size can be adjusted below.",
                         color = Color.White.copy(alpha = 0.8f),
                         style = MaterialTheme.typography.labelSmall,
                     )
                     Spacer(Modifier.height(6.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        val label = selected?.let { featureLabel(it) } ?: "Belum ada tombol dipilih"
+                        val label = selected?.let { featureLabel(it) } ?: "No button selected"
                         Text(
-                            if (selLayout != null) "Terpilih: " + label + " (" + selLayout.sizeDp.toInt() + "dp)"
+                            if (selLayout != null) "Selected: " + label + " (" + selLayout.sizeDp.toInt() + "dp)"
                             else label,
                             color = Color.White,
                             style = MaterialTheme.typography.labelMedium,
@@ -307,7 +310,7 @@ private fun ControlFullscreenEditor(
                         )
                         if (selLayout != null) {
                             Spacer(Modifier.width(12.dp))
-                            Text("Ukuran", color = Color.White.copy(alpha = 0.8f),
+                            Text("Size", color = Color.White.copy(alpha = 0.8f),
                                 style = MaterialTheme.typography.labelSmall)
                             Slider(
                                 value = selLayout.sizeDp,
@@ -335,12 +338,10 @@ private fun featureLabel(f: OverlayFeature): String = when (f) {
     OverlayFeature.SPRINT -> "Sprint"
     OverlayFeature.ATTACK -> "Attack"
     OverlayFeature.INTERACT -> "Interact"
-    OverlayFeature.FLY -> "Fly"
-    OverlayFeature.HOTBAR -> "Hotbar"
-    OverlayFeature.CAMERA_GESTURE -> "Gesture Kamera"
+    OverlayFeature.CAMERA_GESTURE -> "Camera Gesture"
     OverlayFeature.INVENTORY -> "Inventory"
     OverlayFeature.CHAT -> "Chat (T)"
     OverlayFeature.DROP -> "Drop (Q)"
-    OverlayFeature.PERSPECTIVE -> "Perspektif (F5)"
+    OverlayFeature.PERSPECTIVE -> "Perspective (F5)"
     OverlayFeature.PAUSE -> "Pause (Esc)"
 }

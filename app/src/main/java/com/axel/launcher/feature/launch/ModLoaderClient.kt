@@ -78,8 +78,8 @@ class ModLoaderClient(
     private fun getText(url: String): String {
         val req = Request.Builder().url(url).header("User-Agent", userAgent).get().build()
         http.newCall(req).execute().use { resp ->
-            check(resp.isSuccessful) { "HTTP " + resp.code + " untuk " + url }
-            return resp.body?.string() ?: error("Body kosong: " + url)
+            check(resp.isSuccessful) { "HTTP " + resp.code + " for " + url }
+            return resp.body?.string() ?: error("Empty body: " + url)
         }
     }
 
@@ -94,9 +94,9 @@ class ModLoaderClient(
                 when {
                     resp.isSuccessful && resp.code == 206 -> { /* resume diterima */ }
                     resp.isSuccessful -> { offset = 0L; part.delete() } // server menolak range → mulai dari nol
-                    else -> throw IllegalStateException("HTTP " + resp.code + " untuk " + url)
+                    else -> throw IllegalStateException("HTTP " + resp.code + " for " + url)
                 }
-                val body = resp.body ?: error("Body kosong: " + url)
+                val body = resp.body ?: error("Empty body: " + url)
                 val total = body.contentLength().takeIf { it > 0 }?.let { it + offset } ?: -1L
                 BufferedInputStream(body.byteStream(), 64 * 1024).use { input ->
                     FileOutputStream(part, offset > 0).use { out ->
@@ -117,10 +117,10 @@ class ModLoaderClient(
             }
             if (sha1.isNotBlank()) {
                 val actual = sha1Hex(part)
-                check(actual.equals(sha1, ignoreCase = true)) { "SHA-1 tidak cocok: " + url }
+                check(actual.equals(sha1, ignoreCase = true)) { "SHA-1 mismatch: " + url }
             }
             if (dest.exists()) dest.delete()
-            check(part.renameTo(dest)) { "Gagal memasang " + dest.name }
+            check(part.renameTo(dest)) { "Failed to install " + dest.name }
         } catch (e: Exception) {
             if (e is ModLoaderException) throw e
             part.delete(); throw e
@@ -183,7 +183,7 @@ class ModLoaderClient(
         onProgress: (String, Float) -> Unit = { _, _ -> },
     ): LoaderProfile = withContext(io) {
         val games = fabricGames()
-        if (mcVersion !in games) throw ModLoaderException("Minecraft $mcVersion tidak ada di metadata Fabric (meta.fabricmc.net) — pilih versi lain.")
+        if (mcVersion !in games) throw ModLoaderException("Minecraft $mcVersion is not in Fabric metadata (meta.fabricmc.net) — choose another version.")
         val dto = fabricProfile(mcVersion, loaderVersion)
         val coords = dto.libraries.map { lib ->
             val url = lib.url.takeIf { it.isNotBlank() } ?: "https://maven.fabricmc.net/"
@@ -220,7 +220,7 @@ class ModLoaderClient(
         onProgress: (String, Float) -> Unit = { _, _ -> },
     ): LoaderProfile = withContext(io) {
         val games = quiltGames()
-        if (mcVersion !in games) throw ModLoaderException("Minecraft $mcVersion tidak ada di metadata Quilt (meta.quiltmc.org) — pilih versi lain.")
+        if (mcVersion !in games) throw ModLoaderException("Minecraft $mcVersion is not in Quilt metadata (meta.quiltmc.org) — choose another version.")
         val dto = json.decodeFromString<FabricProfileDto>(
             getText("https://meta.quiltmc.org/v3/versions/loader/" + mcVersion + "/" + loaderVersion + "/profile/json"))
         val coords = dto.libraries.map { lib ->
@@ -248,7 +248,7 @@ class ModLoaderClient(
         val xml = getText("https://files.minecraftforge.net/maven/net/minecraftforge/forge/maven-metadata.xml")
         val versions = Regex("<version>([^<]+)</version>").findAll(xml).map { it.groupValues[1] }.toList()
         val matched = versions.filter { it.startsWith(mcVersion + "-") }
-        if (matched.isEmpty()) throw ModLoaderException("Tidak ada Forge untuk Minecraft $mcVersion di metadata resmi Forge.")
+        if (matched.isEmpty()) throw ModLoaderException("No Forge for Minecraft $mcVersion in official Forge metadata.")
         // Urutkan: versi installer terbaru dulu (bandingkan segmen angka).
         matched.sortedWith(compareByDescending { v ->
             v.substringAfter("-").split(".").mapNotNull { it.toIntOrNull() }.let { nums ->
@@ -290,7 +290,7 @@ class ModLoaderClient(
                 zip.closeEntry(); e = zip.nextEntry
             }
         }
-        val text = versionJsonText ?: throw ModLoaderException("Installer Forge $forgeVersion tidak berisi version.json — unduhan mungkin rusak, coba lagi.")
+        val text = versionJsonText ?: throw ModLoaderException("Forge installer $forgeVersion does not contain version.json — the download may be corrupt, try again.")
         val detail = json.decodeFromString<FabricProfileDto>(text)
         val coords = mutableListOf<Pair<String, Pair<String, String>>>()
         for (lib in detail.libraries) {
@@ -318,7 +318,7 @@ class ModLoaderClient(
     /** Versi NeoForge yang kompatibel untuk satu versi MC (awalan "<mc>-"). */
     suspend fun neoForgeVersionsFor(mcVersion: String): List<String> = withContext(io) {
         val all = neoForgeAllVersions().filter { it.startsWith(mcVersion + "-") || it.startsWith(mcVersion + ".") }
-        if (all.isEmpty()) throw ModLoaderException("Tidak ada NeoForge untuk Minecraft $mcVersion di metadata resmi NeoForged.")
+        if (all.isEmpty()) throw ModLoaderException("No NeoForge for Minecraft $mcVersion in official NeoForged metadata.")
         all.sortedWith(compareByDescending { v ->
             v.split("-", ".").mapNotNull { it.toIntOrNull() }.let { nums -> var acc = 0L; nums.forEach { acc = acc * 1000 + it }; acc }
         })
@@ -346,7 +346,7 @@ class ModLoaderClient(
                 zip.closeEntry(); e = zip.nextEntry
             }
         }
-        val text = versionJsonText ?: throw ModLoaderException("Installer NeoForge $neoVersion tidak berisi version.json — unduhan mungkin rusak, coba lagi.")
+        val text = versionJsonText ?: throw ModLoaderException("NeoForge installer $neoVersion does not contain version.json — the download may be corrupt, try again.")
         val detail = json.decodeFromString<FabricProfileDto>(text)
         val coords = detail.libraries.map { lib ->
             val u = if (lib.url.isNotBlank()) lib.url.removeSuffix("/") + "/" + mavenPath(lib.name)
@@ -376,8 +376,8 @@ class ModLoaderClient(
     /** Cek kompatibilitas kasar sebelum instalasi (dipakai wizard & pesan error jelas). */
     suspend fun checkCompatibility(loader: String, mcVersion: String): Result<Unit> = runCatching {
         when (loader.lowercase()) {
-            "fabric" -> { val g = fabricGames(); check(mcVersion in g) { "Minecraft $mcVersion tidak didukung Fabric loader (meta.fabricmc.net)." } }
-            "quilt" -> { val g = quiltGames(); check(mcVersion in g) { "Minecraft $mcVersion tidak didukung Quilt loader (meta.quiltmc.org)." } }
+            "fabric" -> { val g = fabricGames(); check(mcVersion in g) { "Minecraft $mcVersion is not supported by the Fabric loader (meta.fabricmc.net)." } }
+            "quilt" -> { val g = quiltGames(); check(mcVersion in g) { "Minecraft $mcVersion is not supported by the Quilt loader (meta.quiltmc.org)." } }
             "forge" -> { forgeVersionsFor(mcVersion) }
             "neoforge" -> { neoForgeVersionsFor(mcVersion) }
             else -> Unit

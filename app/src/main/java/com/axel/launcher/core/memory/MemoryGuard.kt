@@ -65,15 +65,15 @@ object MemoryGuard {
         val ramGb = "%.1f".format(device.totalMb / 1000.0)
         return when {
             requestedMb < safeMinHeapMb(device) ->
-                "Alokasi ${requestedMb}MB terlalu kecil untuk Minecraft Java di HP ${ramGb}GB ini. " +
-                "Praktisnya minimal ${safeMinHeapMb(device)}MB."
+                "An allocation of ${requestedMb}MB is too small for Minecraft Java on this ${ramGb}GB phone. " +
+                "Minimum practical value is ${safeMinHeapMb(device)}MB."
             requestedMb > cap ->
-                "Alokasi ${requestedMb}MB melebihi batas aman ${cap}MB untuk HP ini " +
-                "(RAM ${ramGb}GB, tersedia sekarang ~${device.availableMb}MB). " +
-                "Di atas ini risiko LMK besar — gunakan <= ${cap}MB."
+                "An allocation of ${requestedMb}MB exceeds the safe limit of ${cap}MB for this phone " +
+                "(RAM ${ramGb}GB, currently available ~${device.availableMb}MB). " +
+                "Above this, LMK risk is high — use <= ${cap}MB."
             requestedMb > device.availableMb * 0.8 ->
-                "RAM yang tersedia sekarang tinggal ~${device.availableMb}MB. " +
-                "Alokasi ${requestedMb}MB berisiko ditekan sistem; tutup aplikasi berat lain dulu."
+                "Only ~${device.availableMb}MB of RAM is available right now. " +
+                "An allocation of ${requestedMb}MB risks being killed by the system; close other heavy apps first."
             else -> null
         }
     }

@@ -35,14 +35,14 @@ fun AboutPanel(
             Column(Modifier.padding(16.dp)) {
                 Text("Axel Launcher", style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.onSurface)
-                Text("Versi " + versionName, style = MaterialTheme.typography.labelLarge,
+                Text("Version " + versionName, style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.height(8.dp))
-                AboutLine("Instance", instanceCount.toString() + " terpasang")
-                AboutLine("Total main", (totalPlaytimeSeconds / 3600).toString() + " jam")
-                AboutLine("RAM perangkat", deviceMemoryTotalMb.toString() + " MB")
+                AboutLine("Instances", instanceCount.toString() + " installed")
+                AboutLine("Total playtime", (totalPlaytimeSeconds / 3600).toString() + " h")
+                AboutLine("Device RAM", deviceMemoryTotalMb.toString() + " MB")
                 Spacer(Modifier.height(10.dp))
-                Text("Kredit & sumber resmi", style = MaterialTheme.typography.titleSmall,
+                Text("Credits & official sources", style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                 Spacer(Modifier.height(4.dp))
                 val credits = listOf(

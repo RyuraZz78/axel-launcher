@@ -49,13 +49,13 @@ class InstanceViewModel(
         val warning = MemoryGuard.validate(ramMb, deviceMemory)
         if (warning != null) { _state.update { it.copy(ramWarning = warning) }; return@launch }
         runCatching {
-            repo.create(Instance(id = "", name = name.ifBlank { "Instance Baru" },
+            repo.create(Instance(id = "", name = name.ifBlank { "New Instance" },
                 minecraftVersion = mcVersion, loader = loader, allocatedRamMb = ramMb))
         }.onSuccess { inst ->
             _state.update { it.copy(instances = it.instances + inst, selectedId = inst.id,
                 ramWarning = null, error = null) }
         }.onFailure { e ->
-            _state.update { it.copy(error = "Gagal membuat instance: ${e.message}") }
+            _state.update { it.copy(error = "Failed to create instance: ${e.message}") }
         }
     }
 
@@ -63,19 +63,19 @@ class InstanceViewModel(
 
     fun rename(id: String, name: String) = viewModelScope.launch {
         runCatching { repo.rename(id, name) }
-            .onFailure { e -> _state.update { it.copy(error = "Gagal mengganti nama: ${e.message}") } }
+            .onFailure { e -> _state.update { it.copy(error = "Failed to rename: ${e.message}") } }
         refresh()
     }
 
     fun duplicate(id: String) = viewModelScope.launch {
         runCatching { repo.duplicate(id) }
-            .onFailure { e -> _state.update { it.copy(error = "Gagal menduplikasi: ${e.message}") } }
+            .onFailure { e -> _state.update { it.copy(error = "Failed to duplicate: ${e.message}") } }
         refresh()
     }
 
     fun delete(id: String) = viewModelScope.launch {
         runCatching { repo.delete(id) }
-            .onFailure { e -> _state.update { it.copy(error = "Gagal menghapus: ${e.message}") } }
+            .onFailure { e -> _state.update { it.copy(error = "Failed to delete: ${e.message}") } }
         _state.update { s -> s.copy(instances = s.instances.filterNot { it.id == id },
             selectedId = s.selectedId?.takeIf { it != id } ?: s.instances.firstOrNull { it.id != id }?.id) }
     }
@@ -87,7 +87,7 @@ class InstanceViewModel(
         val warning = MemoryGuard.validate(mb, deviceMemory)
         if (warning != null) { _state.update { it.copy(ramWarning = warning) }; return@launch }
         runCatching { repo.setAllocatedRam(id, mb) }
-            .onFailure { e -> _state.update { it.copy(error = "Gagal mengubah RAM: " + e.message) } }
+            .onFailure { e -> _state.update { it.copy(error = "Failed to change RAM: " + e.message) } }
         _state.update { it.copy(ramWarning = null) }
         refresh()
     }
@@ -101,7 +101,7 @@ class InstanceViewModel(
                         resolutionHeight = height.coerceIn(240, 2160),
                         extraJvmArgs = extraJvmArgs)
                 }
-            }.onFailure { e -> _state.update { it.copy(error = "Gagal menyimpan konfigurasi: " + e.message) } }
+            }.onFailure { e -> _state.update { it.copy(error = "Failed to save configuration: " + e.message) } }
             refresh()
         }
 
@@ -113,14 +113,14 @@ class InstanceViewModel(
                 backup.copyTo(keepBackupFile.apply { parentFile?.mkdirs() }, overwrite = true)
             }
             repo.delete(id)
-        }.onFailure { e -> _state.update { it.copy(error = "Gagal menghapus: " + e.message) } }
+        }.onFailure { e -> _state.update { it.copy(error = "Failed to delete: " + e.message) } }
         _state.update { s -> s.copy(instances = s.instances.filterNot { it.id == id },
             selectedId = s.selectedId?.takeIf { it != id } ?: s.instances.firstOrNull { it.id != id }?.id) }
     }
 
     fun refreshModCount(id: String) = viewModelScope.launch {
         runCatching { repo.refreshModCount(id) }
-            .onFailure { e -> _state.update { it.copy(error = "Gagal menghitung mod: " + e.message) } }
+            .onFailure { e -> _state.update { it.copy(error = "Failed to count mods: " + e.message) } }
         refresh()
     }
 

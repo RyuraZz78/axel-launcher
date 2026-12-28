@@ -71,7 +71,7 @@ class ModrinthClient(
         val req = Request.Builder().url(url).header("User-Agent", userAgent).get().build()
         http.newCall(req).execute().use { resp ->
             check(resp.isSuccessful) { "Modrinth search HTTP ${resp.code}" }
-            json.decodeFromString<ModSearchResponse>(resp.body?.string() ?: error("Body kosong")) // respons pencarian kecil: aman
+            json.decodeFromString<ModSearchResponse>(resp.body?.string() ?: error("Empty body")) // respons pencarian kecil: aman
         }
     }
 
@@ -83,8 +83,8 @@ class ModrinthClient(
             val url = "https://api.modrinth.com/v2/search?query=$q&limit=$limit&offset=0&facets=$facets"
             val req = Request.Builder().url(url).header("User-Agent", userAgent).get().build()
             http.newCall(req).execute().use { resp ->
-                check(resp.isSuccessful) { "Pencarian modpack HTTP ${resp.code}" }
-                json.decodeFromString<ModSearchResponse>(resp.body?.string() ?: error("Body kosong"))
+                check(resp.isSuccessful) { "Modpack search HTTP ${resp.code}" }
+                json.decodeFromString<ModSearchResponse>(resp.body?.string() ?: error("Empty body"))
             }
         }
 
@@ -100,10 +100,10 @@ class ModrinthClient(
         onProgress: (Float) -> Unit = {},
     ): File = withContext(io) {
         val versions = compatibleVersions(projectId, mcVersion, loader)
-        check(versions.isNotEmpty()) { "Tidak ada versi modpack yang cocok untuk Minecraft $mcVersion + $loader" }
+        check(versions.isNotEmpty()) { "No compatible modpack version for Minecraft $mcVersion + $loader" }
         val file = versions.first().files.firstOrNull { it.filename.endsWith(".mrpack", true) }
             ?: versions.first().files.firstOrNull()
-            ?: error("Versi modpack tidak punya file unduhan")
+            ?: error("Modpack version has no downloadable file")
         downloadTo(file, File(destDir, file.filename), onProgress)
     }
 
@@ -113,7 +113,7 @@ class ModrinthClient(
         val req = Request.Builder().url(url).header("User-Agent", userAgent).get().build()
         http.newCall(req).execute().use { resp ->
             check(resp.isSuccessful) { "Modrinth project HTTP ${resp.code}" }
-            json.decodeFromString<ModProject>(resp.body?.string() ?: error("Body kosong"))
+            json.decodeFromString<ModProject>(resp.body?.string() ?: error("Empty body"))
         }
     }
 
@@ -123,7 +123,7 @@ class ModrinthClient(
         val req = Request.Builder().url(url).header("User-Agent", userAgent).get().build()
         http.newCall(req).execute().use { resp ->
             check(resp.isSuccessful) { "Modrinth version HTTP ${resp.code}" }
-            json.decodeFromString<ModVersion>(resp.body?.string() ?: error("Body kosong"))
+            json.decodeFromString<ModVersion>(resp.body?.string() ?: error("Empty body"))
         }
     }
 
@@ -175,8 +175,8 @@ class ModrinthClient(
         }
 
         val mainVersion = compatibleVersions(projectId, mcVersion, loader).firstOrNull()
-            ?: error("Tidak ada versi mod yang cocok untuk Minecraft $mcVersion + $loader")
-        val mainFile = pickFile(mainVersion) ?: error("Versi mod tidak punya file unduhan")
+            ?: error("No compatible mod version for Minecraft $mcVersion + $loader")
+        val mainFile = pickFile(mainVersion) ?: error("Mod version has no downloadable file")
         val mainInfo = infoFor(projectId)
         val main = ResolvedModFile(projectId, mainInfo.first, mainVersion.id,
             mainVersion.version_number, mainFile, mainInfo.second)
@@ -202,23 +202,23 @@ class ModrinthClient(
                 if (type == "optional") { optional += title; continue }
                 if (type != "required") continue // embedded/incompatible tidak diunduh terpisah
                 if (pid.isNullOrBlank()) {
-                    warnings += "Dependensi $title tidak punya project_id"; continue
+                    warnings += "Dependency $title has no project_id"; continue
                 }
                 if (!visited.add(pid)) continue
                 if (deps.size >= 40) {
-                    warnings += "Batas dependensi (40) tercapai — sisanya tidak diunduh"; break
+                    warnings += "Dependency limit (40) reached — the rest were not downloaded"; break
                 }
                 if (depth >= 6) {
-                    warnings += "Dependensi $title terlalu dalam — tidak diunduh"; continue
+                    warnings += "Dependency $title is too deep — not downloaded"; continue
                 }
                 val v = versionFor(pid, d.version_id)
                 if (v == null) {
-                    warnings += "Dependensi $title tidak punya versi untuk MC $mcVersion + $loader"
+                    warnings += "Dependency $title has no version for MC $mcVersion + $loader"
                     continue
                 }
                 val f = pickFile(v)
                 if (f == null) {
-                    warnings += "Dependensi $title tidak punya file unduhan"; continue
+                    warnings += "Dependency $title has no downloadable file"; continue
                 }
                 deps += ResolvedModFile(pid, title, v.id, v.version_number, f, info.second)
                 queue.add(v to (depth + 1))
@@ -237,7 +237,7 @@ class ModrinthClient(
             val req = Request.Builder().url(url).header("User-Agent", userAgent).get().build()
             http.newCall(req).execute().use { resp ->
                 check(resp.isSuccessful) { "Modrinth versions HTTP ${resp.code}" }
-                json.decodeFromString<List<ModVersion>>(resp.body?.string() ?: error("Body kosong"))
+                json.decodeFromString<List<ModVersion>>(resp.body?.string() ?: error("Empty body"))
             }
         }
 
@@ -252,7 +252,7 @@ class ModrinthClient(
             val req = Request.Builder().url(file.url).header("User-Agent", userAgent).get().build()
             http.newCall(req).execute().use { resp ->
                 check(resp.isSuccessful) { "Download HTTP ${resp.code}" }
-                val body = resp.body ?: error("Body kosong")
+                val body = resp.body ?: error("Empty body")
                 val total = body.contentLength().takeIf { it > 0 } ?: file.size
                 BufferedInputStream(body.byteStream(), 64 * 1024).use { input ->
                     FileOutputStream(part).use { out ->
@@ -271,10 +271,10 @@ class ModrinthClient(
             // Verifikasi integritas sebelum dipakai sebagai mod.
             file.hashes["sha1"]?.let { expected ->
                 val actual = sha1Hex(part)
-                check(actual.equals(expected, ignoreCase = true)) { "SHA-1 tidak cocok untuk ${file.filename}" }
+                check(actual.equals(expected, ignoreCase = true)) { "SHA-1 mismatch for ${file.filename}" }
             }
             if (dest.exists()) dest.delete()
-            check(part.renameTo(dest)) { "Gagal memasang ${file.filename}" }
+            check(part.renameTo(dest)) { "Failed to install ${file.filename}" }
             dest
         }
 

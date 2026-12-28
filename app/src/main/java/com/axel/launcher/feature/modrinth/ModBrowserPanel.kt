@@ -45,6 +45,9 @@ import coil.compose.AsyncImage
 import com.axel.launcher.feature.instance.Instance
 import com.axel.launcher.feature.instance.InstanceRepository
 import com.axel.launcher.feature.instance.LoaderType
+import com.axel.launcher.feature.ui.IconLabel
+import com.axel.launcher.feature.ui.MinimalIcon
+import com.axel.launcher.feature.ui.MinimalIconKind
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -76,8 +79,8 @@ private fun sanitizeModFilename(name: String): String =
     name.substringAfterLast('/').substringAfterLast('\\').trim()
 
 private fun formatDownloads(n: Long): String = when {
-    n >= 1_000_000 -> String.format(Locale.US, "%.1f jt", n / 1_000_000.0)
-    n >= 1_000 -> String.format(Locale.US, "%.1f rb", n / 1_000.0)
+    n >= 1_000_000 -> String.format(Locale.US, "%.1fM", n / 1_000_000.0)
+    n >= 1_000 -> String.format(Locale.US, "%.1fk", n / 1_000.0)
     else -> n.toString()
 }
 
@@ -158,7 +161,7 @@ fun ModBrowserPanel(
                 searched = true
             }.onFailure { e ->
                 if (e is CancellationException) throw e
-                searchError = "Pencarian gagal: " + (e.message ?: "tidak diketahui")
+                searchError = "Search failed: " + (e.message ?: "unknown")
                 searched = true
             }
             searching = false
@@ -171,7 +174,7 @@ fun ModBrowserPanel(
         if (busy) return
         installNote = null
         installError = null
-        installNote = "Menyiapkan mod + dependensi untuk MC ${inst.minecraftVersion} + $loader…"
+        installNote = "Preparing mod + dependencies for MC ${inst.minecraftVersion} + $loader…"
         resolvingProject = hit.project_id
         downloading = true
         val job = scope.launch {
@@ -192,7 +195,7 @@ fun ModBrowserPanel(
             } catch (e: Exception) {
                 resolvingProject = null
                 installNote = null
-                installError = "Gagal menyiapkan mod: " + (e.message ?: "tidak diketahui")
+                installError = "Failed to prepare mod: " + (e.message ?: "unknown")
                 return@launch
             }
             resolvingProject = null
@@ -203,47 +206,47 @@ fun ModBrowserPanel(
                     title = item.title,
                     filename = sanitizeModFilename(item.file.filename),
                     dependency = item.projectId != safePlan.main.projectId,
-                    status = "Menunggu",
+                    status = "Waiting",
                 )
             }
             downloadRowsFlow.value = rows
             val modsDir = repo.modsDir(inst.id)
             var okCount = 0
             var failCount = 0
-            installNote = "Mengunduh ${safePlan.all.size} file (1 mod + ${safePlan.dependencies.size} dependensi)…"
+            installNote = "Downloading ${safePlan.all.size} files (1 mod + ${safePlan.dependencies.size} dependencies)…"
             for ((index, item) in safePlan.all.withIndex()) {
                 val row = rows[index]
                 val key = row.key
                 val safeName = row.filename
                 if (safeName.isBlank() || !safeName.endsWith(".jar", true) || safeName.contains("..")) {
-                    updateRow(key) { it.copy(status = "Dilewati: nama file tidak aman", error = true) }
+                    updateRow(key) { it.copy(status = "Skipped: unsafe filename", error = true) }
                     failCount++
                     continue
                 }
                 val dest = File(modsDir, safeName)
                 if (dest.exists() && dest.isFile && dest.length() > 0 &&
                     (item.file.size <= 0 || dest.length() == item.file.size)) {
-                    updateRow(key) { it.copy(status = "Sudah ada (dilewati)", progress = 1f) }
+                    updateRow(key) { it.copy(status = "Already exists (skipped)", progress = 1f) }
                     continue
                 }
-                updateRow(key) { it.copy(status = "Mengunduh…", progress = 0f) }
+                updateRow(key) { it.copy(status = "Downloading…", progress = 0f) }
                 try {
                     modrinth.downloadTo(item.file, dest) { p ->
-                        val text = if (p < 0f) "Mengunduh…" else "Mengunduh " + (p * 100).toInt() + "%"
+                        val text = if (p < 0f) "Downloading…" else "Downloading " + (p * 100).toInt() + "%"
                         updateRow(key) { it.copy(status = text, progress = if (p < 0f) null else p) }
                     }
-                    updateRow(key) { it.copy(status = "Selesai", progress = 1f) }
+                    updateRow(key) { it.copy(status = "Done", progress = 1f) }
                     okCount++
                 } catch (e: CancellationException) {
-                    updateRow(key) { it.copy(status = "Dibatalkan", progress = null) }
+                    updateRow(key) { it.copy(status = "Cancelled", progress = null) }
                     for (j in index + 1 until rows.size) {
                         val k = rows[j].key
-                        updateRow(k) { if (it.status == "Menunggu") it.copy(status = "Dibatalkan") else it }
+                        updateRow(k) { if (it.status == "Waiting") it.copy(status = "Cancelled") else it }
                     }
                     throw e
                 } catch (e: Exception) {
                     updateRow(key) {
-                        it.copy(status = "Gagal: " + (e.message ?: "tidak diketahui"), progress = null, error = true)
+                        it.copy(status = "Failed: " + (e.message ?: "unknown"), progress = null, error = true)
                     }
                     failCount++
                 }
@@ -252,15 +255,15 @@ fun ModBrowserPanel(
             installedTick++
             onModsChanged()
             val notes = mutableListOf<String>()
-            notes += "Selesai: $okCount file diunduh" + (if (failCount > 0) ", $failCount gagal" else "")
+            notes += "Done: $okCount files downloaded" + (if (failCount > 0) ", $failCount failed" else "")
             if (safePlan.skippedOptional.isNotEmpty()) {
-                notes += "Dependensi opsional tidak diunduh otomatis: " +
+                notes += "Optional dependencies not downloaded automatically: " +
                     safePlan.skippedOptional.joinToString(", ")
             }
             notes += safePlan.warnings
             installNote = notes.joinToString(" · ")
             installError = if (failCount > 0) {
-                "Sebagian file gagal diunduh — lihat status di daftar unduhan."
+                "Some files failed to download — check the status in the download list."
             } else null
           } finally {
             downloading = false
@@ -283,11 +286,11 @@ fun ModBrowserPanel(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f)),
             ) {
                 Column(Modifier.padding(12.dp)) {
-                    Text("Instance tujuan unduhan mod", style = MaterialTheme.typography.titleSmall,
+                    Text("Target instance for mod downloads", style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                     Spacer(Modifier.height(6.dp))
                     if (instances.isEmpty()) {
-                        Text("Belum ada instance. Buat instance dulu di tab Instance (pilih loader Fabric, Quilt, Forge, atau NeoForge) sebelum mengunduh mod.",
+                        Text("No instances yet. Create an instance in the Instance tab first (choose Fabric, Quilt, Forge, or NeoForge loader) before downloading mods.",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
                     } else {
                         Box {
@@ -297,10 +300,10 @@ fun ModBrowserPanel(
                             ) {
                                 val label = selected?.let {
                                     "${it.name} · MC ${it.minecraftVersion} · ${it.loaderLabel()} · ${it.modCount} mod"
-                                } ?: "Pilih instance"
+                                } ?: "Select instance"
                                 Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f))
-                                Text(" ▾")
+                                MinimalIcon(MinimalIconKind.CHEVRON_DOWN, Modifier.size(16.dp), MaterialTheme.colorScheme.onSurface)
                             }
                             DropdownMenu(
                                 expanded = showInstanceMenu,
@@ -317,7 +320,7 @@ fun ModBrowserPanel(
                                                 )
                                                 Text(
                                                     "MC ${inst.minecraftVersion} · ${inst.loaderLabel()} · ${inst.modCount} mod" +
-                                                        if (!compatible) " · Vanilla tidak bisa mod" else "",
+                                                        if (!compatible) " · Vanilla cannot load mods" else "",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 )
@@ -341,12 +344,12 @@ fun ModBrowserPanel(
                         }
                         Spacer(Modifier.height(4.dp))
                         if (selected != null && loaderKey == null) {
-                            Text("Instance ${selected.name} memakai loader Vanilla — mod tidak bisa dimuat. " +
-                                "Buat atau pilih instance Fabric, Quilt, Forge, atau NeoForge.",
+                            Text("${selected.name} uses the Vanilla loader — mods cannot be loaded. " +
+                                "Create or select a Fabric, Quilt, Forge, or NeoForge instance.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.error)
                         } else if (selected != null) {
-                            Text("Mod diunduh ke folder game/mods instance ${selected.name} beserta dependensi wajib yang cocok untuk Minecraft ${selected.minecraftVersion} + $loaderKey.",
+                            Text("Mods are downloaded to the game/mods folder of ${selected.name} with required dependencies matching Minecraft ${selected.minecraftVersion} + $loaderKey.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
@@ -369,18 +372,18 @@ fun ModBrowserPanel(
                             onValueChange = { query = it },
                             singleLine = true,
                             enabled = !searching && !busy,
-                            label = { Text("Cari mod di Modrinth") },
+                            label = { Text("Search mods on Modrinth") },
                             modifier = Modifier.weight(1f),
                         )
                         Spacer(Modifier.width(6.dp))
                         Button(
                             onClick = { runSearch() },
                             enabled = query.isNotBlank() && !searching && !busy && selected != null && loaderKey != null,
-                        ) { Text(if (searching) "Mencari…" else "Cari") }
+                        ) { if (searching) Text("Searching…") else IconLabel(MinimalIconKind.SEARCH, "Search", tint = MaterialTheme.colorScheme.onPrimary) }
                     }
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Sumber: Modrinth (tidak resmi) · butuh internet · hasil difilter sesuai versi MC + loader instance. Dependensi wajib diunduh otomatis, dependensi opsional tidak.",
+                        "Source: Modrinth (unofficial) · internet required · results are filtered by the instance's MC version + loader. Required dependencies are downloaded automatically; optional ones are not.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -392,9 +395,9 @@ fun ModBrowserPanel(
                         Spacer(Modifier.height(4.dp))
                         Text(
                             when {
-                                totalHits == 0 -> "Tidak ada mod yang cocok."
-                                results.size < totalHits -> "$totalHits hasil ditemukan (menampilkan ${results.size} teratas)."
-                                else -> "$totalHits hasil ditemukan."
+                                totalHits == 0 -> "No matching mods."
+                                results.size < totalHits -> "$totalHits results found (showing top ${results.size})."
+                                else -> "$totalHits results found."
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -417,11 +420,11 @@ fun ModBrowserPanel(
         if (downloadRows.isNotEmpty()) {
             item(key = "dl-header") {
                 Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Unduhan mod", style = MaterialTheme.typography.titleSmall,
+                    Text("Mod downloads", style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.weight(1f))
                     if (busy) {
-                        OutlinedButton(onClick = { downloadJob?.cancel() }) { Text("Batalkan") }
+                        OutlinedButton(onClick = { downloadJob?.cancel() }) { Text("Cancel") }
                     }
                 }
             }
@@ -434,7 +437,7 @@ fun ModBrowserPanel(
         // ── Hasil pencarian ──
         if (results.isNotEmpty()) {
             item(key = "results-header") {
-                Text("Hasil pencarian", style = MaterialTheme.typography.titleSmall,
+                Text("Search results", style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.padding(top = 2.dp))
             }
@@ -451,13 +454,13 @@ fun ModBrowserPanel(
         // ── Mod terpasang di instance terpilih ──
         if (selected != null) {
             item(key = "installed-header") {
-                Text("Mod terpasang di ${selected.name} (${installedMods.size})",
+                Text("Installed mods in ${selected.name} (${installedMods.size})",
                     style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(top = 2.dp))
             }
             if (installedMods.isEmpty()) {
                 item(key = "installed-empty") {
-                    Text("Belum ada file .jar di folder game/mods instance ini.",
+                    Text("No .jar files in this instance's game/mods folder yet.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -492,7 +495,7 @@ private fun ModDownloadCard(row: ModDownloadRow) {
                     color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f),
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (row.dependency) {
-                    Text("dependensi", style = MaterialTheme.typography.labelSmall,
+                    Text("dependency", style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                 }
             }
@@ -535,7 +538,7 @@ private fun ModResultCard(
                 if (!icon.isNullOrBlank()) {
                     AsyncImage(
                         model = icon,
-                        contentDescription = "Ikon " + hit.title,
+                        contentDescription = "Icon " + hit.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
                     )
@@ -554,13 +557,13 @@ private fun ModResultCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
-                Text(formatDownloads(hit.downloads) + " unduhan · Modrinth",
+                Text(formatDownloads(hit.downloads) + " downloads · Modrinth",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Spacer(Modifier.width(8.dp))
             Button(onClick = onDownload, enabled = enabled && !preparing) {
-                Text(if (preparing) "Menyiapkan…" else "Unduh")
+                if (preparing) Text("Preparing…") else IconLabel(MinimalIconKind.DOWNLOAD, "Download", tint = MaterialTheme.colorScheme.onPrimary)
             }
         }
     }

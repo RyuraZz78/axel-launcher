@@ -53,7 +53,7 @@ class MinecraftDownloadService : Service() {
         }
         // startForeground HARUS segera (dalam hitungan detik) setelah service dimulai.
         val startNote = buildNotification(
-            title = "Menyiapkan unduhan…",
+            title = "Preparing download…",
             text = "Minecraft " + req.versionId,
             progress = -1f,
             ongoing = true,
@@ -73,8 +73,8 @@ class MinecraftDownloadService : Service() {
                 val id = NOTIFICATION_ID
                 if (st.running) {
                     val note = buildNotification(
-                        title = "Mengunduh Minecraft " + req.versionId,
-                        text = st.phase.ifBlank { "Menyiapkan…" },
+                        title = "Downloading Minecraft " + req.versionId,
+                        text = st.phase.ifBlank { "Preparing…" },
                         progress = st.progress,
                         ongoing = true,
                         icon = android.R.drawable.stat_sys_download,
@@ -82,8 +82,8 @@ class MinecraftDownloadService : Service() {
                     try { mgr.notify(id, note) } catch (_: SecurityException) { /* izin notifikasi dicabut */ }
                 } else if (st.done) {
                     val note = buildNotification(
-                        title = "Minecraft " + req.versionId + " selesai diunduh",
-                        text = "Instance terpasang dan siap dimainkan.",
+                        title = "Minecraft " + req.versionId + " downloaded",
+                        text = "Instance installed and ready to play.",
                         progress = 1f,
                         ongoing = false,
                         icon = android.R.drawable.stat_sys_download_done,
@@ -93,7 +93,7 @@ class MinecraftDownloadService : Service() {
                     stopSelf()
                 } else if (st.error != null) {
                     val note = buildNotification(
-                        title = "Unduhan Minecraft gagal",
+                        title = "Minecraft download failed",
                         text = st.error,
                         progress = -1f,
                         ongoing = false,
@@ -104,8 +104,8 @@ class MinecraftDownloadService : Service() {
                     stopSelf()
                 } else if (st.cancelled) {
                     val note = buildNotification(
-                        title = "Unduhan Minecraft dibatalkan",
-                        text = "File sementara (.part) dipertahankan untuk dilanjutkan.",
+                        title = "Minecraft download cancelled",
+                        text = "Temporary (.part) files kept for resuming.",
                         progress = -1f,
                         ongoing = false,
                         icon = android.R.drawable.stat_sys_warning,
@@ -173,7 +173,7 @@ class MinecraftDownloadService : Service() {
                 "Unduhan Minecraft",
                 NotificationManager.IMPORTANCE_LOW,
             ).apply {
-                description = "Progres unduh Minecraft/loader di latar belakang."
+                description = "Minecraft/loader download progress in the background."
                 setShowBadge(false)
             }
             nm.createNotificationChannel(ch)

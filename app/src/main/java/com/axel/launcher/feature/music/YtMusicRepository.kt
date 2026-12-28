@@ -128,7 +128,7 @@ object YtMusicRepository {
             .mapNotNull { item ->
                 val url = item.url.orEmpty()
                 val id = videoIdFromUrl(url) ?: return@mapNotNull null
-                val title = item.name.orEmpty().ifBlank { "(tanpa judul)" }
+                val title = item.name.orEmpty().ifBlank { "(untitled)" }
                 val artist = item.uploaderName.orEmpty()
                 val thumb = runCatching {
                     item.thumbnails.maxByOrNull { it.width * it.height }?.url
@@ -150,11 +150,11 @@ object YtMusicRepository {
     fun resolveAudio(track: MusicTrack): ResolvedAudio {
         ensureInitialized()
         val id = track.videoId.takeIf { it.isNotBlank() }
-            ?: throw IllegalArgumentException("Lagu tidak punya videoId YouTube Music")
+            ?: throw IllegalArgumentException("Track has no YouTube Music videoId")
         val info = StreamInfo.getInfo(ServiceList.YouTube, watchUrl(id))
         val streams = info.audioStreams.orEmpty()
         if (streams.isEmpty()) {
-            throw IllegalStateException("Tidak ada stream audio yang tersedia untuk lagu ini (mungkin dibatasi wilayah/usia/login).")
+            throw IllegalStateException("No audio stream is available for this track (it may be region/age/login restricted).")
         }
         val best = streams
             .filter { it.content.startsWith("http", ignoreCase = true) }
@@ -169,7 +169,7 @@ object YtMusicRepository {
                 }
             )
             .firstOrNull()
-            ?: throw IllegalStateException("Stream audio lagu ini tidak berupa URL yang bisa diputar.")
+            ?: throw IllegalStateException("This track's audio stream is not a playable URL.")
         val mime = best.format?.mimeType?.takeIf { it.isNotBlank() } ?: "audio/mp4"
         val durSec = info.duration.coerceAtLeast(0)
         val bitrate = (if (best.averageBitrate > 0) best.averageBitrate else best.bitrate) / 1000

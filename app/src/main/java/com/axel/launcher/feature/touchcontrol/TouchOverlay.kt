@@ -72,7 +72,6 @@ fun TouchOverlay(
         val maxW = maxWidth
         val maxH = maxHeight
         shown.forEach { layout ->
-            if (layout.feature == OverlayFeature.HOTBAR) return@forEach
             val size = layout.size
             val availW = (maxW - size).coerceAtLeast(0.dp)
             val availH = (maxH - size).coerceAtLeast(0.dp)
@@ -94,64 +93,22 @@ fun TouchOverlay(
                 onDragDelta = { dx, dy -> onMove?.invoke(layout.feature, dx, dy) },
             )
         }
-        // Hotbar akses cepat (slot 1-9) — menempel di bawah tengah, slot aktif putih.
-        if (OverlayFeature.HOTBAR in visibleFeatures) {
-            var selectedSlot by remember { mutableStateOf(1) }
-            val hbLayout = theme.layoutFor(OverlayFeature.HOTBAR)
-            val slotSize = (hbLayout.sizeDp * 0.82f).coerceIn(30f, 46f).dp
-            Column(
-                Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                if (onMove != null) {
-                    Text(
-                        "Hotbar (posisi tetap di bawah) — ketuk untuk memilih slot",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = theme.iconTint,
-                    )
-                    Spacer(Modifier.height(2.dp))
-                }
-                Row(
-                    Modifier
-                        .alpha(hbLayout.opacity)
-                        .background(Color.Black.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
-                        .border(1.5.dp, theme.accent.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
-                    (1..9).forEach { slot ->
-                        val activeSlot = slot == selectedSlot
-                        Box(
-                            Modifier.size(slotSize)
-                                .clip(RoundedCornerShape(7.dp))
-                                .background(
-                                    if (activeSlot) Color.White.copy(alpha = 0.92f)
-                                    else theme.container.copy(alpha = 0.75f)
-                                )
-                                .border(
-                                    if (activeSlot) 2.5.dp else 1.5.dp,
-                                    if (activeSlot) Color.White
-                                    else theme.accent.copy(alpha = 0.6f),
-                                    RoundedCornerShape(7.dp),
-                                )
-                                .pointerInput(slot) {
-                                    detectTapGestures(onTap = {
-                                        selectedSlot = slot
-                                        onHotbarSlot?.invoke(slot)
-                                    })
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                slot.toString(),
-                                color = if (activeSlot) Color(0xFF111111) else theme.iconTint,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = if (activeSlot) FontWeight.Bold else FontWeight.Normal,
-                            )
+        // Hotbar Minecraft bisa diketuk langsung di bagian bawah-tengah layar:
+        // zona transparan 9 kolom memetakan posisi ketukan ke slot 1..9.
+        if (onHotbarSlot != null && onMove == null) {
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .offset(y = -(maxH * 0.012f))
+                    .fillMaxWidth(0.58f)
+                    .fillMaxHeight(0.12f)
+                    .pointerInput(onHotbarSlot) {
+                        detectTapGestures { off ->
+                            val slot = ((off.x / size.width.coerceAtLeast(1)) * 9f).toInt().coerceIn(0, 8) + 1
+                            onHotbarSlot(slot)
                         }
-                    }
-                }
-            }
+                    },
+            )
         }
     }
 }
@@ -461,15 +418,6 @@ private fun OverlayIcon(feature: OverlayFeature, color: Color, modifier: Modifie
                     line(0f, 0.40f, 0f, 0.14f, w)
                     drawCircle(color, s * 0.09f, Offset(cx, cy))
                 }
-                OverlayFeature.FLY -> {
-                    // Sayap/roket naik sederhana: panah atas dengan garis sayap.
-                    poly(
-                        0f, -0.42f, 0.28f, -0.10f, 0.10f, -0.10f, 0.10f, 0.26f,
-                        -0.10f, 0.26f, -0.10f, -0.10f, -0.28f, -0.10f,
-                    )
-                    line(-0.40f, 0.14f, -0.22f, 0.36f, s * 0.09f)
-                    line(0.40f, 0.14f, 0.22f, 0.36f, s * 0.09f)
-                }
                 OverlayFeature.INVENTORY -> {
                     // Peti: kotak + garis tutup + kait.
                     val r = s * 0.32f
@@ -518,10 +466,10 @@ private fun textLabelFor(f: OverlayFeature): String = when (f) {
 @Suppress("unused")
 private fun labelFor(f: OverlayFeature): String = when (f) {
     OverlayFeature.JUMP -> "JUMP"; OverlayFeature.SNEAK -> "SNEAK"
-    OverlayFeature.SPRINT -> "RUN"; OverlayFeature.FLY -> "FLY"
+    OverlayFeature.SPRINT -> "RUN"
     OverlayFeature.ATTACK -> "ATK"; OverlayFeature.INTERACT -> "USE"
     OverlayFeature.JOYSTICK -> "STICK"; OverlayFeature.DPAD -> "PAD"
-    OverlayFeature.INVENTORY -> "INV"; OverlayFeature.HOTBAR -> ""
+    OverlayFeature.INVENTORY -> "INV"
     OverlayFeature.CAMERA_GESTURE -> "CAM"
     OverlayFeature.CHAT -> "CHAT"; OverlayFeature.DROP -> "DROP"
     OverlayFeature.PERSPECTIVE -> "F5"; OverlayFeature.PAUSE -> "ESC"

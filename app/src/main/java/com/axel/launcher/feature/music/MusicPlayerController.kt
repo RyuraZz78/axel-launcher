@@ -127,9 +127,9 @@ class MusicPlayerController(context: Context) {
                 _state.update {
                     it.copy(
                         isPlaying = false,
-                        error = "Gagal memutar stream YouTube Music: " +
-                            (error.localizedMessage ?: error.message ?: "format tidak didukung") +
-                            ". Tekan Putar lagi — tautan stream bisa kedaluwarsa.",
+                        error = "Failed to play YouTube Music stream: " +
+                            (error.localizedMessage ?: error.message ?: "unsupported format") +
+                            ". Press Play again — stream links can expire.",
                     )
                 }
             }
@@ -169,25 +169,25 @@ class MusicPlayerController(context: Context) {
         val all = (name + " " + msg).lowercase()
         return when {
             name.contains("ReCaptcha", ignoreCase = true) || all.contains("429") ->
-                "YouTube/YouTube Music membatasi permintaan (verifikasi/429). Coba lagi beberapa saat lagi atau ganti jaringan."
+                "YouTube/YouTube Music is rate-limiting requests (verification/429). Try again in a moment or switch networks."
             all.contains("age-restrict") || all.contains("age restrict") || all.contains("age limit") ||
                 all.contains("age gate") || all.contains("sign in") || all.contains("login") ||
                 all.contains("premium") || all.contains("member") || all.contains("paid") ->
-                "Lagu ini butuh login/Premium atau dibatasi usia, jadi tidak bisa diputar tanpa akun."
+                "This track requires login/Premium or is age-restricted, so it cannot play without an account."
             all.contains("geographic") || all.contains("country") || all.contains("region") ||
                 all.contains("not available in your") ->
-                "Lagu ini tidak tersedia di wilayah/jaringan ini."
+                "This track is not available in this region/network."
             name.contains("ContentNotAvailable", ignoreCase = true) || name.contains("Paid", ignoreCase = true) ||
                 all.contains("unavailable") || all.contains("not available") || all.contains("removed") ->
-                "Konten tidak tersedia di YouTube Music (dihapus/diprivat/dibatasi)."
+                "Content is unavailable on YouTube Music (removed/private/restricted)."
             t is HttpResponseException ->
-                "YouTube Music menolak permintaan (HTTP " + msg + "). Coba lagi nanti."
+                "YouTube Music rejected the request (HTTP " + msg + "). Try again later."
             t is java.net.UnknownHostException || t is java.net.SocketTimeoutException ||
                 all.contains("unable to resolve host") || all.contains("failed to connect") ||
                 all.contains("timeout") || all.contains("network") ->
-                "Tidak ada koneksi internet / server YouTube Music tidak terjangkau. Periksa jaringan lalu coba lagi."
-            msg.isBlank() -> "Gagal mengambil YouTube Music (" + name + ")."
-            else -> "Gagal mengambil YouTube Music: " + msg
+                "No internet connection / YouTube Music server unreachable. Check your network and try again."
+            msg.isBlank() -> "Failed to fetch YouTube Music (" + name + ")."
+            else -> "Failed to fetch YouTube Music: " + msg
         }
     }
 
@@ -195,7 +195,7 @@ class MusicPlayerController(context: Context) {
     fun search(query: String) {
         val q = query.trim()
         if (q.isEmpty()) {
-            _state.update { it.copy(error = "Ketik judul lagu atau artis dulu.") }
+            _state.update { it.copy(error = "Type a song title or artist first.") }
             return
         }
         val gen = ++searchGeneration
@@ -212,7 +212,7 @@ class MusicPlayerController(context: Context) {
                     it.copy(
                         searching = false,
                         results = list,
-                        error = if (list.isEmpty()) "Tidak ada hasil di YouTube Music untuk \"" + q + "\"." else null,
+                        error = if (list.isEmpty()) "No results on YouTube Music for \"" + q + "\"." else null,
                     )
                 }
             }.onFailure { e ->
@@ -297,7 +297,7 @@ class MusicPlayerController(context: Context) {
     fun playIndex(index: Int) {
         val track = _state.value.tracks.getOrNull(index) ?: return
         if (track.videoId.isBlank()) {
-            _state.update { it.copy(error = "Lagu ini tidak punya videoId YouTube Music.") }
+            _state.update { it.copy(error = "This track has no YouTube Music videoId.") }
             return
         }
         val gen = ++playGeneration
@@ -334,7 +334,7 @@ class MusicPlayerController(context: Context) {
                     _state.update {
                         it.copy(
                             resolving = false, isPlaying = false,
-                            error = "Gagal memutar stream YouTube Music: " + (e.message ?: "error"),
+                            error = "Failed to play YouTube Music stream: " + (e.message ?: "error"),
                         )
                     }
                     return@launch

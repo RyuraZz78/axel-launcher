@@ -84,8 +84,8 @@ class PojavRuntimeInstaller(
                 .header("Accept", "application/octet-stream")
                 .get().build()
             http.newCall(req).execute().use { resp ->
-                check(resp.isSuccessful) { "Unduh APK Pojav HTTP ${resp.code}" }
-                val body = resp.body ?: error("Body kosong dari GitHub release PojavLauncher")
+                check(resp.isSuccessful) { "Pojav APK download HTTP ${resp.code}" }
+                val body = resp.body ?: error("Empty body from the PojavLauncher GitHub release")
                 val total = body.contentLength().takeIf { it > 0 } ?: -1L
                 BufferedInputStream(body.byteStream(), 64 * 1024).use { input ->
                     FileOutputStream(apkFile).use { out ->
@@ -177,7 +177,7 @@ class PojavRuntimeInstaller(
             }
             extractTarXz(bin17, jreDir); bin17.delete()
         } catch (e: Exception) {
-            Log.w("AxelPojav", "installBundledRuntime gagal: $e")
+            Log.w("AxelPojav", "installBundledRuntime failed: $e")
             // Jangan tulis marker: percobaan berikutnya (autoPrepare / unduh manual) masih bisa.
             if (isPojavBridgeInstalled() && isJre21Installed() && isJre17Installed()) {
                 marker.writeText("partial:" + System.currentTimeMillis())
@@ -287,7 +287,7 @@ class PojavRuntimeInstaller(
                 BufferedInputStream(raw, 64 * 1024).use { input ->
                     FileOutputStream(tmp).use { out -> input.copyTo(out, 64 * 1024) }
                 }
-            } ?: error("Tidak dapat membuka file APK Pojav yang dipilih")
+            } ?: error("Could not open the selected Pojav APK file")
 
             importPojavApkFile(tmp)
         } finally {
@@ -310,14 +310,14 @@ class PojavRuntimeInstaller(
                 }
                 val abi = pojavAbiOrder().firstOrNull { it in abiSet }
                     ?: error(
-                        "APK ini tidak berisi lib/<abi>/libpojavexec.so untuk perangkat ini " +
-                            "(ABI di APK: ${abiSet.ifEmpty { "tidak ada" }}). " +
-                            "Gunakan APK PojavLauncher resmi dari github.com/PojavLauncherTeam/PojavLauncher/releases."
+                        "This APK has no lib/<abi>/libpojavexec.so for this device " +
+                            "(ABIs in APK: ${abiSet.ifEmpty { "none" }}). " +
+                            "Use the official PojavLauncher APK from github.com/PojavLauncherTeam/PojavLauncher/releases."
                     )
                 if (!hasJar) {
                     // Tetap lanjut mengekstrak .so; jar yang hilang akan membuat status
-                    // bridge tetap ✗ (jujur) sampai APK yang benar diimpor.
-                    Log.w("AxelPojav", "APK tidak berisi $LWJGL_CLASSES_BASENAME — lwjgl-glfw-classes.jar tidak diekstrak")
+                    // bridge would stay missing until the right APK is imported.
+                    Log.w("AxelPojav", "APK does not contain $LWJGL_CLASSES_BASENAME — lwjgl-glfw-classes.jar not extracted")
                 }
 
                 lwjglDir.mkdirs()
@@ -338,7 +338,7 @@ class PojavRuntimeInstaller(
                     if (!isSo && !isJar) continue
                     val dest = if (isSo) File(lwjglDir, baseName) else File(jarsDir, baseName)
                     require(dest.canonicalPath.startsWith(root + File.separator)) {
-                        "Entry APK tidak aman: ${entry.name}"
+                        "Unsafe APK entry: ${entry.name}"
                     }
                     dest.parentFile?.mkdirs()
                     var wrote = 0L
@@ -358,7 +358,7 @@ class PojavRuntimeInstaller(
                     }
                 }
                 if (!File(lwjglDir, "libpojavexec.so").exists()) {
-                    error("libpojavexec.so tidak berhasil diekstrak dari APK Pojav.")
+                    error("libpojavexec.so could not be extracted from the Pojav APK.")
                 }
                 PojavApkImport(abi = abi, soFiles = soFiles, jarExtracted = jarOk)
             }
@@ -376,8 +376,8 @@ class PojavRuntimeInstaller(
             .header("Accept", "application/octet-stream")
             .get().build()
         http.newCall(req).execute().use { resp ->
-            check(resp.isSuccessful) { "Unduh JRE Pojav HTTP ${resp.code}" }
-            val body = resp.body ?: error("Body kosong dari GitHub release JRE Pojav")
+            check(resp.isSuccessful) { "Pojav JRE download HTTP ${resp.code}" }
+            val body = resp.body ?: error("Empty body from the Pojav JRE GitHub release")
             val total = body.contentLength().takeIf { it > 0 } ?: -1L
             BufferedInputStream(body.byteStream(), 64 * 1024).use { input ->
                 FileOutputStream(tarFile).use { out ->
@@ -428,7 +428,7 @@ class PojavRuntimeInstaller(
                         if (isSo || isJar) {
                             val dest = if (isSo) File(lwjglDir, baseName) else File(jarsDir, baseName)
                             require(dest.canonicalPath.startsWith(root + File.separator)) {
-                                "Entry zip tidak aman: ${entry.name}"
+                                "Unsafe zip entry: ${entry.name}"
                             }
                             dest.parentFile?.mkdirs()
                             var wrote = 0L
@@ -448,7 +448,7 @@ class PojavRuntimeInstaller(
                     entry = zip.nextEntry
                 }
             }
-        } ?: error("Tidak dapat membuka zip LWJGL yang dipilih")
+        } ?: error("Could not open the selected LWJGL zip")
         extracted
     }
 
@@ -460,7 +460,7 @@ class PojavRuntimeInstaller(
             BufferedInputStream(raw, 64 * 1024).use { input ->
                 FileOutputStream(tmp).use { out -> input.copyTo(out) }
             }
-        } ?: error("Tidak dapat membuka file JRE yang dipilih")
+        } ?: error("Could not open the selected JRE file")
         val n = extractTarXz(tmp, jreDir)
         tmp.delete()
         n
@@ -491,7 +491,7 @@ class PojavRuntimeInstaller(
                     else safe.substringAfter('/', safe)
                     val dest = File(destDir, rel)
                     require(dest.canonicalPath.startsWith(root + File.separator) ||
-                        dest.canonicalPath == root) { "Entry tar tidak aman: $name" }
+                        dest.canonicalPath == root) { "Unsafe tar entry: $name" }
                     if (isDir) {
                         dest.mkdirs()
                     } else {

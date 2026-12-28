@@ -63,6 +63,9 @@ import com.axel.launcher.feature.touchcontrol.ControlPanel
 import com.axel.launcher.feature.touchcontrol.ControlPrefs
 import com.axel.launcher.feature.touchcontrol.OverlayFeature
 import com.axel.launcher.feature.touchcontrol.OverlayTheme
+import com.axel.launcher.feature.ui.IconLabel
+import com.axel.launcher.feature.ui.MinimalIcon
+import com.axel.launcher.feature.ui.MinimalIconKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -100,9 +103,9 @@ private enum class MainTab(val label: String) {
     INSTANCE("Instance"),
     MUSIC("Music"),
     MOD("Mod"),
-    CONTROLS("Kontrol"),
+    CONTROLS("Controls"),
     ABOUT("About"),
-    SETTINGS("Setting"),
+    SETTINGS("Settings"),
 }
 
 /** Ikon sidebar minimalis: digambar garis (bukan emoji berwarna) agar rapi & tema-aware. */
@@ -335,7 +338,7 @@ private fun AxelAppRoot(app: AxelApplication) {
                     onClick = { showLoginDialog = true },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
-                ) { Text("👤 Login · $displayName") }
+                ) { IconLabel(MinimalIconKind.USER, "Login · $displayName", tint = MaterialTheme.colorScheme.onPrimary) }
 
                 Spacer(Modifier.height(12.dp))
 
@@ -355,14 +358,14 @@ private fun AxelAppRoot(app: AxelApplication) {
                         Spacer(Modifier.height(10.dp))
                         Text(displayName, style = MaterialTheme.typography.titleMedium)
                         Text(
-                            if (msAccount != null) "Akun Microsoft" else "Akun offline",
+                            if (msAccount != null) "Microsoft account" else "Offline account",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Spacer(Modifier.height(8.dp))
-                        Text("${state.instances.size} instance", style = MaterialTheme.typography.bodySmall)
+                        Text("${state.instances.size} instances", style = MaterialTheme.typography.bodySmall)
                         Text(
-                            "Total main: ${state.instances.sumOf { it.totalPlaytimeSeconds } / 3600} jam",
+                            "Total playtime: ${state.instances.sumOf { it.totalPlaytimeSeconds } / 3600} h",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -401,12 +404,12 @@ private fun AxelAppRoot(app: AxelApplication) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             when (tab) {
-                                MainTab.INSTANCE -> "Instance Minecraft Java"
+                                MainTab.INSTANCE -> "Minecraft Java Instances"
                                 MainTab.MUSIC -> "Music Player"
-                                MainTab.MOD -> "Mod Minecraft"
-                                MainTab.CONTROLS -> "Kontrol Sentuh"
+                                MainTab.MOD -> "Minecraft Mods"
+                                MainTab.CONTROLS -> "Touch Controls"
                                 MainTab.ABOUT -> "About"
-                                MainTab.SETTINGS -> "Setting"
+                                MainTab.SETTINGS -> "Settings"
                             },
                             style = MaterialTheme.typography.titleLarge,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -560,15 +563,15 @@ private fun AxelAppRoot(app: AxelApplication) {
 @Composable
 private fun DownloadBottomBar(state: DownloadState, onDismiss: () -> Unit) {
     val title = when {
-        state.done -> "Minecraft " + state.request.versionId + " selesai diunduh"
-        state.error != null -> "Unduhan gagal"
-        state.cancelled -> "Unduhan dibatalkan"
-        else -> state.phase.ifBlank { "Mengunduh Minecraft " + state.request.versionId + "…" }
+        state.done -> "Minecraft " + state.request.versionId + " downloaded"
+        state.error != null -> "Download failed"
+        state.cancelled -> "Download cancelled"
+        else -> state.phase.ifBlank { "Downloading Minecraft " + state.request.versionId + "…" }
     }
     val detail = when {
         state.error != null -> state.error
-        state.cancelled -> "File sementara (.part) dipertahankan — bisa dilanjutkan."
-        state.done -> "Instance terpasang dan siap dimainkan."
+        state.cancelled -> "Temporary file (.part) kept — you can resume later."
+        state.done -> "Instance installed and ready to play."
         else -> null
     }
     Surface(
@@ -616,9 +619,9 @@ private fun DownloadBottomBar(state: DownloadState, onDismiss: () -> Unit) {
             }
             Spacer(Modifier.width(10.dp))
             if (state.running) {
-                OutlinedButton(onClick = { InstanceDownloader.cancel() }) { Text("Batalkan") }
+                OutlinedButton(onClick = { InstanceDownloader.cancel() }) { Text("Cancel") }
             } else {
-                TextButton(onClick = onDismiss) { Text("Tutup") }
+                TextButton(onClick = onDismiss) { Text("Close") }
             }
         }
     }
@@ -839,12 +842,6 @@ private fun PlayerSkin(playerName: String) {
                 }
             }
         }
-        Text(
-            "↔ geser untuk memutar",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 2.dp),
-        )
     }
 }
 
@@ -907,13 +904,13 @@ private fun AxelHome(
                     withContext(Dispatchers.IO) {
                         context.contentResolver.openInputStream(uri)?.use { input ->
                             tmp.outputStream().use { out -> input.copyTo(out, 64 * 1024) }
-                        } ?: error("Tidak dapat membuka file import.")
+                        } ?: error("Could not open the import file.")
                         repo.importInstance(tmp)
                     }
                 }.onSuccess { vm.refresh() }.onFailure { e ->
                     val sel = state.selectedId
                     if (!sel.isNullOrBlank()) {
-                        vm.markStatus(sel, com.axel.launcher.feature.instance.InstanceStatus.PERLU_PERBAIKAN, "Import gagal: " + e.message)
+                        vm.markStatus(sel, com.axel.launcher.feature.instance.InstanceStatus.PERLU_PERBAIKAN, "Import failed: " + e.message)
                     }
                 }
             }
@@ -923,7 +920,7 @@ private fun AxelHome(
     Scaffold(
         containerColor = Color.Transparent,
         floatingActionButton = {
-            FloatingActionButton(onClick = { showCreate = !showCreate }) { Text("+") }
+            FloatingActionButton(onClick = { showCreate = !showCreate }) { MinimalIcon(MinimalIconKind.PLUS, Modifier.size(24.dp), MaterialTheme.colorScheme.onPrimaryContainer) }
         },
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
@@ -948,7 +945,7 @@ private fun AxelHome(
                 )
             }
             if (state.instances.isEmpty() && !state.loading) {
-                Text("Belum ada instance. Ketuk + untuk membuka wizard pembuatan (versi Mojang resmi + loader, diunduh sungguhan).",
+                Text("No instances yet. Tap + to open the creation wizard (official Mojang version + loader, downloads are real).",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
             } else {
                 LazyVerticalGrid(
@@ -1025,12 +1022,14 @@ private fun MusicPanel(controller: MusicPlayerController) {
         ) {
             Column(Modifier.padding(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("🎵 Music Player — YouTube Music", style = MaterialTheme.typography.titleMedium,
+                    MinimalIcon(MinimalIconKind.MUSIC, Modifier.size(20.dp), MaterialTheme.colorScheme.onSurface)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Music Player — YouTube Music", style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                     OutlinedButton(
                         onClick = { controller.clearPlaylist() },
                         enabled = state.tracks.isNotEmpty(),
-                    ) { Text("Hapus Semua") }
+                    ) { Text("Clear All") }
                 }
                 Spacer(Modifier.height(4.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1039,21 +1038,19 @@ private fun MusicPanel(controller: MusicPlayerController) {
                         onValueChange = { query = it },
                         singleLine = true,
                         enabled = !state.searching,
-                        label = { Text("Cari lagu atau artis di YouTube Music") },
+                        label = { Text("Search songs or artists on YouTube Music") },
                         modifier = Modifier.weight(1f),
                     )
                     Spacer(Modifier.width(6.dp))
                     Button(
                         onClick = { controller.search(query) },
                         enabled = !state.searching,
-                    ) { Text(if (state.searching) "Mencari…" else "🔍 Cari") }
+                    ) {
+                        if (state.searching) Text("Searching…")
+                        else IconLabel(MinimalIconKind.SEARCH, "Search", tint = MaterialTheme.colorScheme.onPrimary)
+                    }
                 }
                 Spacer(Modifier.height(4.dp))
-                Text(
-                    "YouTube Music (tidak resmi) · butuh internet · lagu Premium/usia/wilayah tidak bisa diputar.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
                 state.error?.let {
                     Spacer(Modifier.height(4.dp))
                     Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
@@ -1067,7 +1064,7 @@ private fun MusicPanel(controller: MusicPlayerController) {
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f)),
         ) {
             Column(Modifier.padding(12.dp)) {
-                Text(state.title ?: "Belum ada lagu diputar", style = MaterialTheme.typography.titleSmall,
+                Text(state.title ?: "No track playing", style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold, maxLines = 1)
                 state.artist?.let { artist ->
                     Text(artist, style = MaterialTheme.typography.labelSmall,
@@ -1078,7 +1075,7 @@ private fun MusicPanel(controller: MusicPlayerController) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                         Spacer(Modifier.width(6.dp))
-                        Text("Mengambil stream audio dari YouTube Music…", style = MaterialTheme.typography.labelSmall)
+                        Text("Fetching audio stream from YouTube Music…", style = MaterialTheme.typography.labelSmall)
                     }
                 }
                 val durSec = (state.durationMs / 1000f).coerceAtLeast(0f)
@@ -1101,17 +1098,24 @@ private fun MusicPanel(controller: MusicPlayerController) {
                     OutlinedButton(
                         onClick = { controller.prev() },
                         enabled = state.tracks.isNotEmpty() && !state.resolving,
-                    ) { Text("⏮") }
+                    ) { MinimalIcon(MinimalIconKind.PREV, Modifier.size(16.dp), MaterialTheme.colorScheme.onSurface) }
                     Spacer(Modifier.width(6.dp))
                     Button(
                         onClick = { controller.toggle() },
                         enabled = state.tracks.isNotEmpty() && !state.resolving,
-                    ) { Text(if (state.resolving) "Memuat…" else if (state.isPlaying) "⏸ Pause" else "▶ Putar") }
+                    ) {
+                        if (state.resolving) Text("Loading…")
+                        else IconLabel(
+                            if (state.isPlaying) MinimalIconKind.PAUSE else MinimalIconKind.PLAY,
+                            if (state.isPlaying) "Pause" else "Play",
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                        )
+                    }
                     Spacer(Modifier.width(6.dp))
                     OutlinedButton(
                         onClick = { controller.next() },
                         enabled = state.tracks.isNotEmpty() && !state.resolving,
-                    ) { Text("⏭") }
+                    ) { MinimalIcon(MinimalIconKind.NEXT, Modifier.size(16.dp), MaterialTheme.colorScheme.onSurface) }
                     Spacer(Modifier.width(10.dp))
                     Text("Vol", style = MaterialTheme.typography.labelSmall)
                     Slider(
@@ -1133,13 +1137,13 @@ private fun MusicPanel(controller: MusicPlayerController) {
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f)),
             ) {
                 Column(Modifier.fillMaxSize().padding(12.dp)) {
-                    Text("Hasil YouTube Music (${state.results.size})", style = MaterialTheme.typography.titleSmall,
+                    Text("YouTube Music results (${state.results.size})", style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                     Spacer(Modifier.height(6.dp))
                     if (state.results.isEmpty()) {
                         Text(
-                            if (state.searching) "Mencari di YouTube Music…"
-                            else "Belum ada hasil. Ketik judul lagu/artis di kotak atas lalu tekan Cari.",
+                            if (state.searching) "Searching YouTube Music…"
+                            else "No results yet. Type a song or artist in the box above and press Search.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1162,11 +1166,16 @@ private fun MusicPanel(controller: MusicPlayerController) {
                                     TextButton(
                                         onClick = { controller.playTrack(track) },
                                         enabled = !state.resolving,
-                                    ) { Text("▶") }
+                                    ) { MinimalIcon(MinimalIconKind.PLAY, Modifier.size(16.dp), MaterialTheme.colorScheme.onSurface) }
                                     TextButton(
                                         onClick = { controller.addToPlaylist(track) },
                                         enabled = !inPlaylist,
-                                    ) { Text(if (inPlaylist) "✓" else "＋") }
+                                    ) {
+                                        MinimalIcon(
+                                            if (inPlaylist) MinimalIconKind.CHECK else MinimalIconKind.PLUS,
+                                            Modifier.size(16.dp), MaterialTheme.colorScheme.onSurface,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1185,7 +1194,7 @@ private fun MusicPanel(controller: MusicPlayerController) {
                     Spacer(Modifier.height(6.dp))
                     if (state.tracks.isEmpty()) {
                         Text(
-                            "Playlist kosong. Cari lagu di kiri lalu tekan ＋ untuk menambah atau ▶ untuk langsung memutar.",
+                            "Playlist is empty. Search on the left, then press + to add or Play to start listening.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1206,7 +1215,7 @@ private fun MusicPanel(controller: MusicPlayerController) {
                                 ) {
                                     Column(Modifier.weight(1f)) {
                                         Text(
-                                            (if (active) "▶ " else "") + (idx + 1) + ". " + track.title,
+                                            (if (active) "\u25B8 " else "") + (idx + 1) + ". " + track.title,
                                             style = MaterialTheme.typography.bodySmall,
                                             color = if (active) MaterialTheme.colorScheme.onPrimaryContainer
                                             else MaterialTheme.colorScheme.onSurface,
@@ -1219,7 +1228,7 @@ private fun MusicPanel(controller: MusicPlayerController) {
                                                 maxLines = 1)
                                         }
                                     }
-                                    TextButton(onClick = { controller.removeTrack(idx) }) { Text("Hapus") }
+                                    TextButton(onClick = { controller.removeTrack(idx) }) { Text("Remove") }
                                 }
                             }
                         }
@@ -1255,7 +1264,11 @@ private fun SettingsPanel(
         // ── Akun & tampilan ──
         Card(Modifier.fillMaxWidth(), shape = sectionShape, colors = cardColors) {
             Column(Modifier.padding(14.dp)) {
-                Text("⚙ Setting", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    MinimalIcon(MinimalIconKind.GEAR, Modifier.size(18.dp), MaterialTheme.colorScheme.onSurface)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Settings", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                }
                 Spacer(Modifier.height(6.dp))
                 Text(
                     "Player: " + (msAccount?.username ?: playerName) +
@@ -1264,10 +1277,10 @@ private fun SettingsPanel(
                 )
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = onLogin) { Text("👤 Akun / Login") }
-                    if (msAccount != null) OutlinedButton(onClick = onLogoutMicrosoft) { Text("Keluar Microsoft") }
-                    OutlinedButton(onClick = onPickBackground) { Text("🖼 Ganti Background") }
-                    if (hasBackground) OutlinedButton(onClick = onClearBackground) { Text("Hapus Background") }
+                    Button(onClick = onLogin) { IconLabel(MinimalIconKind.USER, "Account / Login", tint = MaterialTheme.colorScheme.onPrimary) }
+                    if (msAccount != null) OutlinedButton(onClick = onLogoutMicrosoft) { Text("Sign out Microsoft") }
+                    OutlinedButton(onClick = onPickBackground) { IconLabel(MinimalIconKind.IMAGE, "Change Background", tint = MaterialTheme.colorScheme.onSurface) }
+                    if (hasBackground) OutlinedButton(onClick = onClearBackground) { Text("Remove Background") }
                 }
             }
         }
@@ -1278,10 +1291,10 @@ private fun SettingsPanel(
         var hDraft by remember(launchSettings.windowHeight) { mutableStateOf(launchSettings.windowHeight.toString()) }
         Card(Modifier.fillMaxWidth(), shape = sectionShape, colors = cardColors) {
             Column(Modifier.padding(14.dp)) {
-                Text("Resolusi Game", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text("Game Resolution", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    "Aktif: ${launchSettings.windowWidth}×${launchSettings.windowHeight} px",
+                    "Active: ${launchSettings.windowWidth}×${launchSettings.windowHeight} px",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1301,11 +1314,11 @@ private fun SettingsPanel(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = wDraft, onValueChange = { wDraft = it.filter(Char::isDigit).take(4) },
-                        label = { Text("Lebar") }, singleLine = true, modifier = Modifier.weight(1f),
+                        label = { Text("Width") }, singleLine = true, modifier = Modifier.weight(1f),
                     )
                     OutlinedTextField(
                         value = hDraft, onValueChange = { hDraft = it.filter(Char::isDigit).take(4) },
-                        label = { Text("Tinggi") }, singleLine = true, modifier = Modifier.weight(1f),
+                        label = { Text("Height") }, singleLine = true, modifier = Modifier.weight(1f),
                     )
                     Button(onClick = {
                         val w = wDraft.toIntOrNull()?.coerceIn(320, 3840)
@@ -1313,7 +1326,7 @@ private fun SettingsPanel(
                         if (w != null && h != null) {
                             onLaunchSettingsChanged(launchSettings.copy(windowWidth = w, windowHeight = h))
                         }
-                    }) { Text("Terapkan") }
+                    }) { Text("Apply") }
                 }
             }
         }
@@ -1322,10 +1335,10 @@ private fun SettingsPanel(
         // ── Batas FPS ──
         Card(Modifier.fillMaxWidth(), shape = sectionShape, colors = cardColors) {
             Column(Modifier.padding(14.dp)) {
-                Text("Batas FPS", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text("FPS Limit", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    "Aktif: ${GameSettings.fpsLabel(launchSettings.fpsLimit)}",
+                    "Active: ${GameSettings.fpsLabel(launchSettings.fpsLimit)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1349,7 +1362,7 @@ private fun SettingsPanel(
         // ── Renderer ──
         Card(Modifier.fillMaxWidth(), shape = sectionShape, colors = cardColors) {
             Column(Modifier.padding(14.dp)) {
-                Text("Renderer Grafis", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text("Graphics Renderer", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(6.dp))
                 GameSettings.renderers.forEach { r ->
                     FilterChip(

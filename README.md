@@ -229,6 +229,13 @@ Ini bagian terpenting — jangan lewati sebelum menulis kode launch.
 ## 0.9.28 — Fix import MojangClient di panel Mainkan
 - Menambahkan import `MojangClient` yang hilang di `GameLaunchPanel.kt` (penyebab gagal kompilasi CI 0.9.27). Audit statis internal: import, tanda tangan fungsi, simbol JNI, dan keseimbangan kurung semua diverifikasi.
 
+## 0.9.46 — UI berbahasa Inggris, ikon minimalis, hotbar langsung bisa diketuk
+- **Semua teks yang dilihat pengguna kini berbahasa Inggris**: UI, pesan error, notifikasi unduhan, dan status bridge native (`STARTING:`, `PREPARING:`, `LOADING_JVM:`, `CREATING_JVM:`, `RUNNING:`, `FINISHED:`, `FAILED:`, `NOT_AVAILABLE:`, `ALREADY_RUNNING:`, `FALLBACK:`, `Ready.`).
+- **Semua emoji UI diganti ikon vektor minimalis** buatan sendiri (`MinimalIcon` / `IconLabel` di `feature/ui/MinimalIcons.kt`), tanpa dependensi ikon tambahan.
+- Teks "geser untuk memutar", paragraf RAM/resolusi/FPS di wizard, dan disclaimer YouTube Music dihapus.
+- Kontrol overlay **FLY** dan **HOTBAR** dihapus; hotbar Minecraft kini bisa **diketuk langsung** di bagian bawah-tengah layar (zona transparan 9 kolom memetakan ketukan ke slot 1–9).
+- Catatan: lolos cek statis, belum dikompilasi/diuji di perangkat sampai CI hijau.
+
 ## 0.9.45 — Manage instance dirapikan + hapus benar-benar menghapus data Minecraft
 - **Hapus instance kini benar-benar menghapus**: seluruh folder instance dibersihkan dari disk (mods, saves, config, resourcepacks, shaderpacks, screenshots, modpacks, loaderlibs, backups, exports, metadata) dan error dilaporkan jujur bila masih ada file tersisa. Backup otomatis yang dulu dibuat di dalam folder ikut terhapus dihapus — kini backup **opsional** dan disimpan di `instances/_backups/` sebelum penghapusan.
 - Bila tidak ada instance lain yang memakai versi Minecraft yang sama, dialog hapus menawarkan **menghapus juga file Minecraft bersama** untuk versi itu (client.jar, json, natives; plus assets/libraries jika tidak ada instance lain sama sekali).

@@ -28,6 +28,9 @@ import com.axel.launcher.core.memory.MemoryGuard
 import com.axel.launcher.feature.launch.ModLoaderClient
 import com.axel.launcher.feature.modrinth.ModSearchHit
 import com.axel.launcher.feature.modrinth.ModrinthClient
+import com.axel.launcher.feature.ui.IconLabel
+import com.axel.launcher.feature.ui.MinimalIcon
+import com.axel.launcher.feature.ui.MinimalIconKind
 import com.axel.launcher.feature.launch.ModLoaderException
 import com.axel.launcher.feature.minecraft.MojangClient
 import com.axel.launcher.feature.minecraft.MojangVersionEntry
@@ -90,7 +93,7 @@ fun CreateInstanceWizard(
         scope.launch {
             runCatching { modrinth.searchModpacks(modpackQuery, 10) }
                 .onSuccess { r -> modpackResults = r.hits; modpackLoading = false }
-                .onFailure { e -> modpackLoading = false; modpackError = "Gagal mencari modpack: " + e.message }
+                .onFailure { e -> modpackLoading = false; modpackError = "Failed to search modpacks: " + e.message }
         }
     }
 
@@ -99,7 +102,7 @@ fun CreateInstanceWizard(
         scope.launch {
             runCatching { mojang.fetchManifest() }
                 .onSuccess { m -> versions = m.versions; loadingVersions = false }
-                .onFailure { e -> loadingVersions = false; versionError = "Gagal memuat manifest Mojang: " + e.message }
+                .onFailure { e -> loadingVersions = false; versionError = "Failed to load Mojang manifest: " + e.message }
         }
     }
     LaunchedEffect(Unit) {
@@ -149,8 +152,8 @@ fun CreateInstanceWizard(
         supportedLoaders = available
         checkingLoaders = false
         loaderCheckNote = if (failed.isNotEmpty()) {
-            "Gagal memeriksa " + failed.joinToString(", ") { it.name } +
-                " (butuh internet) — opsi itu tetap ditampilkan dan belum tentu didukung versi ini."
+            "Failed to check " + failed.joinToString(", ") { it.name } +
+                " (internet required) — the option is still shown and may not be supported by this version."
         } else null
         if (loaderChoice != LoaderType.VANILLA && loaderChoice !in available) {
             loaderChoice = LoaderType.VANILLA
@@ -175,7 +178,7 @@ fun CreateInstanceWizard(
             }.onSuccess { list -> loaderVersions = list; loaderVersionSelected = list.firstOrNull(); loadingLoader = false }
             .onFailure { e ->
                 loadingLoader = false
-                loaderError = (e as? ModLoaderException)?.message ?: ("Gagal memuat versi " + loaderChoice.name + ": " + e.message)
+                loaderError = (e as? ModLoaderException)?.message ?: ("Failed to load " + loaderChoice.name + " versions: " + e.message)
             }
         }
     }
@@ -188,13 +191,13 @@ fun CreateInstanceWizard(
             if (req != null && created != null) {
                 step = 3; localPhase = ""; installError = null
                 runCatching { MinecraftDownloadService.start(context, req) }
-                    .onFailure { e -> installError = "Gagal memulai unduhan: " + (e.message ?: "kesalahan tidak diketahui") }
+                    .onFailure { e -> installError = "Failed to start download: " + (e.message ?: "unknown error") }
             }
             return
         }
         val loaderVer = if (loaderChoice == LoaderType.VANILLA) null else loaderVersionSelected
-        if (loaderChoice != LoaderType.VANILLA && loaderVer.isNullOrBlank()) { installError = "Pilih versi loader dulu."; return }
-        step = 3; localPhase = "Menyiapkan instance…"; installError = null
+        if (loaderChoice != LoaderType.VANILLA && loaderVer.isNullOrBlank()) { installError = "Select a loader version first."; return }
+        step = 3; localPhase = "Preparing instance…"; installError = null
         // Minta izin notifikasi di Android 13+ agar progres unduhan terlihat (opsional).
         if (android.os.Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -230,8 +233,8 @@ fun CreateInstanceWizard(
                 // Jalankan di foreground service agar tetap berjalan di latar belakang.
                 MinecraftDownloadService.start(context, req)
             } catch (e: Exception) {
-                installError = "Gagal memulai unduhan: " + (e.message ?: "kesalahan tidak diketahui")
-                localPhase = "Berhenti karena error."
+                installError = "Failed to start download: " + (e.message ?: "unknown error")
+                localPhase = "Stopped due to an error."
             }
         }
     }
@@ -248,19 +251,21 @@ fun CreateInstanceWizard(
             border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)) {
             Column(Modifier.padding(12.dp).verticalScroll(rememberScrollState())) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("+ Instance Baru", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                MinimalIcon(MinimalIconKind.PLUS, Modifier.size(20.dp), MaterialTheme.colorScheme.onSurface)
+                Spacer(Modifier.width(8.dp))
+                Text("New Instance", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.weight(1f))
-                IconButton(onClick = onDismiss) { Text("✕", fontWeight = FontWeight.Bold) }
+                IconButton(onClick = onDismiss) { MinimalIcon(MinimalIconKind.CLOSE, Modifier.size(18.dp), MaterialTheme.colorScheme.onSurface) }
             }
             if (step < 3) {
                 // -- 1) TIPE VERSI: release / snapshot / old_beta / old_alpha / semua --
-                Text("TIPE VERSI", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
+                Text("VERSION TYPE", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface)
                 Spacer(Modifier.height(4.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     listOf("release", "snapshot", "old_beta", "old_alpha", "all").forEach { f ->
                         FilterChip(selected = filter == f, onClick = { filter = f; selected = null },
-                            label = { Text(when (f) { "all" -> "Semua"; "release" -> "Release"; "snapshot" -> "Snapshot"; "old_beta" -> "Old Beta"; else -> "Old Alpha" }) })
+                            label = { Text(when (f) { "all" -> "All"; "release" -> "Release"; "snapshot" -> "Snapshot"; "old_beta" -> "Old Beta"; else -> "Old Alpha" }) })
                     }
                 }
                 Spacer(Modifier.height(8.dp))
@@ -269,19 +274,19 @@ fun CreateInstanceWizard(
                 Text("VERSION", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface)
                 Spacer(Modifier.height(4.dp))
-                OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), label = { Text("Cari versi (mis. 1.20.1)") }, singleLine = true)
+                OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), label = { Text("Search versions (e.g. 1.20.1)") }, singleLine = true)
                 Spacer(Modifier.height(5.dp))
                 versionError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 if (loadingVersions && versions.isEmpty()) {
-                    Row { CircularProgressIndicator(Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Mengambil manifest Mojang…") }
+                    Row { CircularProgressIndicator(Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Fetching Mojang manifest…") }
                 } else if (versions.isEmpty()) {
-                    Button(onClick = { loadVersions() }) { Text("Muat daftar versi Mojang") }
+                    Button(onClick = { loadVersions() }) { IconLabel(MinimalIconKind.REFRESH, "Load Mojang version list", tint = MaterialTheme.colorScheme.onPrimary) }
                 } else {
                     val shown = remember(versions, query, filter) {
                         val base = if (filter == "all") versions else versions.filter { it.type == filter }
                         if (query.isBlank()) base else base.filter { it.id.contains(query.trim(), true) }
                     }
-                    Text(shown.size.toString() + " versi · dipilih: " + (selected?.id ?: "-"),
+                    Text(shown.size.toString() + " versions · selected: " + (selected?.id ?: "-"),
                         style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
                     Spacer(Modifier.height(4.dp))
                     LazyColumn(Modifier.fillMaxWidth().heightIn(max = 150.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -292,10 +297,17 @@ fun CreateInstanceWizard(
                                 border = if (isSel) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
                                 colors = CardDefaults.cardColors(containerColor = if (isSel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.98f))) {
                                 Row(Modifier.padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Text((if (isSel) "✓ " else "") + entry.id, Modifier.weight(1f),
+                                    if (isSel) {
+                                        MinimalIcon(
+                                            MinimalIconKind.CHECK, Modifier.size(14.dp),
+                                            MaterialTheme.colorScheme.onPrimaryContainer,
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                    }
+                                    Text(entry.id, Modifier.weight(1f),
                                         style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold,
                                         color = if (isSel) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
-                                    Text(entry.type + " · " + entry.releaseTime.take(10) + (if (installed) " · ✓ ada di cache" else ""),
+                                    Text(entry.type + " · " + entry.releaseTime.take(10) + (if (installed) " · cached" else ""),
                                         style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium,
                                         color = if (isSel) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
                                 }
@@ -313,7 +325,7 @@ fun CreateInstanceWizard(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                         Spacer(Modifier.width(8.dp))
-                        Text("Memeriksa loader yang mendukung Minecraft " + selected?.id + "…",
+                        Text("Checking loaders that support Minecraft " + selected?.id + "…",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
@@ -326,7 +338,7 @@ fun CreateInstanceWizard(
                     }
                 }
                 if (!checkingLoaders && selected != null && loaderOptions.size == 1) {
-                    Text("Tidak ada mod loader resmi untuk Minecraft " + selected?.id + " — hanya Vanilla.",
+                    Text("No official mod loader for Minecraft " + selected?.id + " — Vanilla only.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 loaderCheckNote?.let {
@@ -336,11 +348,11 @@ fun CreateInstanceWizard(
                 if (loaderChoice != LoaderType.VANILLA && selected != null) {
                     loaderError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     if (loadingLoader) {
-                        Row { CircularProgressIndicator(Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Mengambil versi " + loaderChoice.name + " yang kompatibel…") }
+                        Row { CircularProgressIndicator(Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Fetching compatible " + loaderChoice.name + " versions…") }
                     } else if (loaderVersions.isEmpty()) {
-                        Text("Tidak ada versi " + loaderChoice.name + " untuk Minecraft " + (selected?.id ?: "-") + " dari metadata resmi.")
+                        Text("No " + loaderChoice.name + " versions for Minecraft " + (selected?.id ?: "-") + " in official metadata.")
                     } else {
-                        Text("Versi " + loaderChoice.name + " kompatibel (" + loaderVersions.size + "):",
+                        Text("Compatible " + loaderChoice.name + " versions (" + loaderVersions.size + "):",
                             style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
                         Spacer(Modifier.height(4.dp))
                         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 120.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -349,9 +361,21 @@ fun CreateInstanceWizard(
                                 Card(onClick = { loaderVersionSelected = v }, shape = RoundedCornerShape(10.dp),
                                     border = if (isSel) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
                                     colors = CardDefaults.cardColors(containerColor = if (isSel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.98f))) {
-                                    Text((if (isSel) "✓ " else "") + v, Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                        style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold,
-                                        color = if (isSel) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
+                                    Row(
+                                        Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        if (isSel) {
+                                            MinimalIcon(
+                                                MinimalIconKind.CHECK, Modifier.size(14.dp),
+                                                MaterialTheme.colorScheme.onPrimaryContainer,
+                                            )
+                                            Spacer(Modifier.width(4.dp))
+                                        }
+                                        Text(v,
+                                            style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold,
+                                            color = if (isSel) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
+                                    }
                                 }
                             }
                         }
@@ -367,17 +391,17 @@ fun CreateInstanceWizard(
                     Text("Source: Modrinth", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.primary)
                     Spacer(Modifier.width(6.dp))
-                    Text("· game/mods instance", style = MaterialTheme.typography.bodySmall,
+                    Text("· instance game/mods", style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Spacer(Modifier.height(4.dp))
                 OutlinedTextField(modpackQuery, { modpackQuery = it }, Modifier.fillMaxWidth(),
-                    label = { Text("Cari modpack (mis. RLCraft, Better MC)") }, singleLine = true)
+                    label = { Text("Search modpacks (e.g. RLCraft, Better MC)") }, singleLine = true)
                 Spacer(Modifier.height(5.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Button(onClick = { searchModpacks() }, enabled = !modpackLoading) { Text(if (modpackLoading) "Mencari…" else "Cari Modpack") }
+                    Button(onClick = { searchModpacks() }, enabled = !modpackLoading) { if (modpackLoading) Text("Searching…") else IconLabel(MinimalIconKind.SEARCH, "Search Modpacks", tint = MaterialTheme.colorScheme.onPrimary) }
                     if (modpackSelected != null) {
-                        OutlinedButton(onClick = { modpackSelected = null }) { Text("Hapus pilihan") }
+                        OutlinedButton(onClick = { modpackSelected = null }) { Text("Clear selection") }
                     }
                 }
                 modpackError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -393,16 +417,25 @@ fun CreateInstanceWizard(
                                     if (!hit.icon_url.isNullOrBlank()) {
                                         AsyncImage(
                                             model = hit.icon_url,
-                                            contentDescription = "Ikon " + hit.title,
+                                            contentDescription = "Icon " + hit.title,
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)),
                                         )
                                         Spacer(Modifier.width(8.dp))
                                     }
                                     Column(Modifier.weight(1f)) {
-                                        Text((if (isSel) "✓ " else "") + hit.title,
-                                            style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold,
-                                            color = if (isSel) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            if (isSel) {
+                                                MinimalIcon(
+                                                    MinimalIconKind.CHECK, Modifier.size(14.dp),
+                                                    MaterialTheme.colorScheme.onPrimaryContainer,
+                                                )
+                                                Spacer(Modifier.width(4.dp))
+                                            }
+                                            Text(hit.title,
+                                                style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold,
+                                                color = if (isSel) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
+                                        }
                                         Text(hit.description.replace("\n", " ").take(160),
                                             style = MaterialTheme.typography.bodySmall,
                                             color = if (isSel) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -416,17 +449,15 @@ fun CreateInstanceWizard(
                 Spacer(Modifier.height(8.dp))
 
                 // -- Nama & konfigurasi (ringkas, sebelum CONFIRM) --
-                OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Nama instance") },
-                    placeholder = { Text("mis. Fabric 1.21.4") }, singleLine = true)
+                OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Instance name") },
+                    placeholder = { Text("e.g. Fabric 1.21.4") }, singleLine = true)
                 Spacer(Modifier.height(5.dp))
-                Text("RAM menyesuaikan perangkat otomatis. Resolusi game, batas FPS, dan renderer diatur di Setting.",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(8.dp))
 
                 // -- RINGKASAN + CONFIRM --
-                Text("Ringkasan: " + (selected?.id ?: "belum pilih versi") + " · " + loaderChoice.name +
+                Text("Summary: " + (selected?.id ?: "no version selected") + " · " + loaderChoice.name +
                     (loaderVersionSelected?.let { " " + it } ?: "") +
-                    (modpackSelected?.let { " · 📦 " + it.title } ?: " · tanpa modpack"),
+                    (modpackSelected?.let { " · modpack: " + it.title } ?: " · no modpack"),
                     style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.height(5.dp))
                 Button(onClick = { startInstall() },
@@ -438,10 +469,10 @@ fun CreateInstanceWizard(
                 // Langkah unduh setelah CONFIRM — berjalan di foreground service
                 // (tetap jalan walau popup ditutup / aplikasi di latar belakang).
                 val phase = when {
-                    live?.done == true -> "Selesai — instance terpasang."
+                    live?.done == true -> "Done — instance installed."
                     live != null && live.phase.isNotBlank() -> live.phase
                     localPhase.isNotBlank() -> localPhase
-                    else -> "Menyiapkan unduhan…"
+                    else -> "Preparing download…"
                 }
                 val progress = live?.progress ?: -1f
                 val running = live?.running == true
@@ -465,13 +496,13 @@ fun CreateInstanceWizard(
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     when {
-                        running -> OutlinedButton(onClick = { InstanceDownloader.cancel() }) { Text("Batalkan unduhan") }
-                        created != null && live?.done != true -> Button(onClick = { startInstall() }) { Text("Lanjutkan / Coba Lagi") }
+                        running -> OutlinedButton(onClick = { InstanceDownloader.cancel() }) { Text("Cancel download") }
+                        created != null && live?.done != true -> Button(onClick = { startInstall() }) { Text("Resume / Retry") }
                         else -> {}
                     }
-                    OutlinedButton(onClick = onDismiss) { Text("Tutup") }
+                    OutlinedButton(onClick = onDismiss) { Text("Close") }
                 }
-                Text("Unduhan berjalan di latar belakang (notifikasi progres) — boleh tutup popup atau minimize aplikasi. Membatalkan tidak menghapus file .part sehingga bisa dilanjutkan (HTTP Range). Modpack .mrpack disimpan di game/modpacks/ untuk diekstrak manual.",
+                Text("Downloads run in the background (progress notification) — you may close the popup or minimize the app. Cancelling keeps .part files so downloads can resume (HTTP Range). Modpack .mrpack files are saved to game/modpacks/ for manual extraction.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             }

@@ -50,7 +50,7 @@
 namespace axel {
 
 static std::mutex g_mu;
-static std::string g_status = "Siap.";
+static std::string g_status = "Ready.";
 static bool g_running = false;
 
 static void setStatus(const std::string &s) {
@@ -164,7 +164,7 @@ static std::vector<std::string> listSubDirs(const std::string &dir) {
 struct PojavLib {
     void *handle = nullptr;
     bool attempted = false;
-    std::string error;      // kosong = siap; "tidak-ada" = memang tidak dipasang
+    std::string error;      // empty = ready; "none" = not installed
     jint (*jniOnLoad)(JavaVM *, void *) = nullptr;
     jint (*launchJvm)(JNIEnv *, jclass, jobjectArray) = nullptr;
     void (*setupBridgeWindow)(JNIEnv *, jclass, jobject) = nullptr;
@@ -225,13 +225,13 @@ struct JvmLogPipe {
 // sebelum JVM dibuat; gagal tidak menghentikan peluncuran (dicatat di logcat).
 static void preloadGlobal(const std::string &path) {
     if (!fileExists(path)) {
-        ALOGI("preload dilewati (tidak ada): %s", path.c_str());
+        ALOGI("preload skipped (not found): %s", path.c_str());
         return;
     }
     void *h = dlopen(path.c_str(), RTLD_LAZY | RTLD_GLOBAL);
     if (!h) {
         const char *e = dlerror();
-        ALOGE("preload %s gagal: %s", path.c_str(), e ? e : "?");
+        ALOGE("preload %s failed: %s", path.c_str(), e ? e : "?");
     }
 }
 
@@ -295,23 +295,23 @@ static std::string ensurePojavRegistered(JNIEnv *env, const std::string &libDir)
 
     std::string execPath = libDir + "/libpojavexec.so";
     if (!fileExists(execPath)) {
-        g_pojav.error = "tidak-ada";
+        g_pojav.error = "none";
         return g_pojav.error;
     }
     if (env->GetJavaVM(&g_artVm) != JNI_OK || !g_artVm) {
-        g_pojav.error = "JavaVM ART tidak terbaca dari thread pemanggil";
+        g_pojav.error = "ART JavaVM could not be read from the calling thread";
         return g_pojav.error;
     }
     void *h = dlopen(execPath.c_str(), RTLD_NOW | RTLD_GLOBAL);
     if (!h) {
         const char *err = dlerror();
-        g_pojav.error = std::string("dlopen libpojavexec.so gagal: ") + (err ? err : "?");
+        g_pojav.error = std::string("dlopen libpojavexec.so failed: ") + (err ? err : "?");
         return g_pojav.error;
     }
     auto onLoad = (jint (*)(JavaVM *, void *)) dlsym(h, "JNI_OnLoad");
     auto launch = (jint (*)(JNIEnv *, jclass, jobjectArray)) dlsym(h, "Java_com_oracle_dalvik_VMLauncher_launchJVM");
     if (!onLoad || !launch) {
-        g_pojav.error = "libpojavexec.so tidak mengekspor JNI_OnLoad / launchJVM (APK Pojav tidak cocok)";
+        g_pojav.error = "libpojavexec.so does not export JNI_OnLoad / launchJVM (incompatible Pojav APK)";
         return g_pojav.error;
     }
     // Wajib dari thread Java pemanggil: FindClass("org/lwjgl/glfw/CallbackBridge")
@@ -320,11 +320,11 @@ static std::string ensurePojavRegistered(JNIEnv *env, const std::string &libDir)
     if (env->ExceptionCheck()) {
         env->ExceptionDescribe();
         env->ExceptionClear();
-        g_pojav.error = "JNI_OnLoad libpojavexec melempar exception — kelas org.lwjgl.glfw.CallbackBridge tidak cocok";
+        g_pojav.error = "JNI_OnLoad libpojavexec threw an exception — org.lwjgl.glfw.CallbackBridge class mismatch";
         return g_pojav.error;
     }
     if (ver < 0) {
-        g_pojav.error = "JNI_OnLoad libpojavexec ditolak (kode " + std::to_string((int) ver) + ")";
+        g_pojav.error = "JNI_OnLoad libpojavexec rejected (code " + std::to_string((int) ver) + ")";
         return g_pojav.error;
     }
     g_pojav.handle = h;
@@ -357,19 +357,19 @@ static std::string ensurePojavRegistered(JNIEnv *env, const std::string &libDir)
                 if (env->ExceptionCheck()) {
                     env->ExceptionDescribe();
                     env->ExceptionClear();
-                    ALOGE("setupExitMethod melempar exception — exit trap Pojav belum terpasang");
+                    ALOGE("setupExitMethod threw an exception — Pojav exit trap not installed");
                 } else {
                     g_pojav.exitTrapReady = true;
-                    ALOGI("Exit trap Pojav terpasang (setupExitMethod)");
+                    ALOGI("Pojav exit trap installed (setupExitMethod)");
                 }
                 env->DeleteLocalRef(ctx);
             } else {
-                ALOGE("ExitActivity.getAppContext() null — exit trap Pojav belum terpasang");
+                ALOGE("ExitActivity.getAppContext() is null — Pojav exit trap not installed");
             }
             env->DeleteLocalRef(exitCls);
         } else {
             env->ExceptionClear();
-            ALOGE("kelas net.kdt.pojavlaunch.ExitActivity tidak ditemukan — exit trap Pojav belum terpasang");
+            ALOGE("class net.kdt.pojavlaunch.ExitActivity not found — Pojav exit trap not installed");
         }
     }
 
@@ -385,7 +385,7 @@ static std::string ensurePojavRegistered(JNIEnv *env, const std::string &libDir)
     g_input.sendScreenSize = (void (*)(jint, jint)) dlsym(h, "critical_send_screen_size");
     g_input.screenSizeSent = false;
     ALOGI("libpojavexec.so siap (JNI_OnLoad ART -> %d, input=%s)",
-          (int) ver, g_input.sendKey ? "ada" : "tidak ada");
+          (int) ver, g_input.sendKey ? "present" : "missing");
     g_pojav.error.clear();
     return "";
 }
@@ -403,40 +403,40 @@ static void installExitHooks(JNIEnv *artEnv, const std::string &libDir) {
         void *bh = dlopen(bytehook.c_str(), RTLD_NOW | RTLD_GLOBAL);
         if (!bh) {
             const char *e = dlerror();
-            ALOGE("dlopen libbytehook.so gagal: %s", e ? e : "?");
+            ALOGE("dlopen libbytehook.so failed: %s", e ? e : "?");
         }
     } else {
-        ALOGI("libbytehook.so tidak ada di %s — exit hook dilewati", libDir.c_str());
+        ALOGI("libbytehook.so not found in %s — exit hook skipped", libDir.c_str());
         return;
     }
     std::string exithook = libDir + "/libexithook.so";
     if (!fileExists(exithook)) {
-        ALOGI("libexithook.so tidak ada di %s — exit hook dilewati", libDir.c_str());
+        ALOGI("libexithook.so not found in %s — exit hook skipped", libDir.c_str());
         return;
     }
     void *eh = dlopen(exithook.c_str(), RTLD_NOW | RTLD_GLOBAL);
     if (!eh) {
         const char *e = dlerror();
-        ALOGE("dlopen libexithook.so gagal: %s", e ? e : "?");
+        ALOGE("dlopen libexithook.so failed: %s", e ? e : "?");
         return;
     }
     auto initHooks = (void (*)(JNIEnv *, jclass))
         dlsym(eh, "Java_net_kdt_pojavlaunch_utils_JREUtils_initializeHooks");
     if (!initHooks) {
-        ALOGE("simbol initializeHooks tidak ada di libexithook.so");
+        ALOGE("initializeHooks symbol not found in libexithook.so");
         return;
     }
     initHooks(artEnv, nullptr);
     if (artEnv->ExceptionCheck()) {
         artEnv->ExceptionDescribe();
         artEnv->ExceptionClear();
-        ALOGE("initializeHooks melempar exception — exit hook tidak aktif");
+        ALOGE("initializeHooks threw an exception — exit hook inactive");
         return;
     }
     g_pojav.exitHookHandle = eh;
     g_pojav.initializeHooks = initHooks;
     g_pojav.hooksInstalled = true;
-    ALOGI("Exit hook Pojav terpasang (bytehook + exithook)");
+    ALOGI("Pojav exit hook installed (bytehook + exithook)");
 }
 
 // ── Input dari overlay sentuh ────────────────────────────────────────────────
@@ -445,7 +445,7 @@ static void sendInput(int eventType, float a, float b, float c) {
     (void) c;
     InputLib *in = &g_input;
     if (!in->handle) {
-        ALOGI("input diabaikan (libpojavexec belum dimuat) event=%d", eventType);
+        ALOGI("input ignored (libpojavexec not loaded yet) event=%d", eventType);
         return;
     }
     if (!in->screenSizeSent && in->sendScreenSize) {
@@ -552,7 +552,7 @@ static void loadJreNativeLibs(const std::string &jvmHome, const std::string &jvm
         void *h = dlopen(p.c_str(), RTLD_LAZY | RTLD_GLOBAL);
         if (!h) {
             const char *err = dlerror();
-            ALOGI("dlopen %s -> gagal: %s", p.c_str(), err ? err : "?");
+            ALOGI("dlopen %s -> failed: %s", p.c_str(), err ? err : "?");
         }
     }
 }
@@ -565,7 +565,7 @@ static void *loadMinimalJreLibs(const std::string &jvmHome, const std::string &j
         void *h = dlopen(path.c_str(), flags);
         if (!h) {
             const char *e = dlerror();
-            ALOGI("dlopen %s -> gagal: %s", path.c_str(), e ? e : "?");
+            ALOGI("dlopen %s -> failed: %s", path.c_str(), e ? e : "?");
         }
         return h;
     };
@@ -596,7 +596,7 @@ static void *loadMinimalJreLibs(const std::string &jvmHome, const std::string &j
     if (!lib) lib = tryLoad(jvmLib, RTLD_LAZY | RTLD_GLOBAL);
     if (!lib) {
         const char *e = dlerror();
-        err = std::string("dlopen libjvm.so gagal: ") + (e ? e : "?");
+        err = std::string("dlopen libjvm.so failed: ") + (e ? e : "?");
         return nullptr;
     }
     return lib;
@@ -693,14 +693,14 @@ static bool prepareLaunch(LaunchJob *job, JNIEnv *artEnv, bool minimalLibs, std:
     }
 
     if (minimalLibs) {
-        setStatus("MEMUAT_JVM: " + job->jvmHome + " (inti JRE, mesin Axel)");
+        setStatus("LOADING_JVM: " + job->jvmHome + " (JRE core, Axel engine)");
         std::string lerr;
         if (!loadMinimalJreLibs(job->jvmHome, job->jvmLib, lerr)) {
             err = lerr;
             return false;
         }
     } else {
-        setStatus("MEMUAT_JVM: " + job->jvmHome + " (libjli + libjvm, jalur Pojav)");
+        setStatus("LOADING_JVM: " + job->jvmHome + " (libjli + libjvm, Pojav path)");
         loadJreNativeLibs(job->jvmHome, job->jvmLib);
         // Urutan initJavaRuntime Pojav: libopenal.so setelah library JRE.
         preloadGlobal(job->libDir + "/libopenal.so");
@@ -722,17 +722,17 @@ static bool prepareLaunch(LaunchJob *job, JNIEnv *artEnv, bool minimalLibs, std:
         if (artEnv->ExceptionCheck()) {
             artEnv->ExceptionDescribe();
             artEnv->ExceptionClear();
-            err = "setupBridgeWindow melempar exception";
+            err = "setupBridgeWindow threw an exception";
             return false;
         }
     } else if (job->surface) {
-        err = "simbol setupBridgeWindow tidak ada di libpojavexec.so";
+        err = "setupBridgeWindow symbol missing from libpojavexec.so";
         return false;
     }
 
     if (!job->gameDir.empty()) {
         if (chdir(job->gameDir.c_str()) != 0) {
-            ALOGI("chdir(%s) gagal: %s", job->gameDir.c_str(), strerror(errno));
+            ALOGI("chdir(%s) failed: %s", job->gameDir.c_str(), strerror(errno));
         }
     }
     return true;
@@ -890,7 +890,7 @@ static void logMainClassDiagnostics(JNIEnv *env, LaunchJob *job) {
         size_t pos = job->classpath.find(':', start);
         std::string e = job->classpath.substr(start, pos == std::string::npos ? std::string::npos : pos - start);
         if (!e.empty()) {
-            ALOGE("  cp[%d] %s (%s)", shown, e.c_str(), fileExists(e) ? "ada" : "TIDAK ADA");
+            ALOGE("  cp[%d] %s (%s)", shown, e.c_str(), fileExists(e) ? "present" : "MISSING");
             shown++;
         }
         if (pos == std::string::npos) break;
@@ -905,7 +905,7 @@ static bool invokeMain(JNIEnv *env, LaunchJob *job, std::string &err) {
     if (!mainCls) {
         env->ExceptionClear();
         logMainClassDiagnostics(env, job);
-        err = "kelas utama " + job->mainClass + " tidak ditemukan di classpath";
+        err = "main class " + job->mainClass + " not found on classpath";
         return false;
     }
     ALOGI("Kelas utama %s dimuat lewat %s", job->mainClass.c_str(), via.c_str());
@@ -914,7 +914,7 @@ static bool invokeMain(JNIEnv *env, LaunchJob *job, std::string &err) {
         env->ExceptionDescribe();
         env->ExceptionClear();
         env->DeleteLocalRef(mainCls);
-        err = "metode main(String[]) tidak ditemukan di " + job->mainClass;
+        err = "main(String[]) method not found in " + job->mainClass;
         return false;
     }
     std::vector<std::string> gargs = splitLines(job->gameArgs);
@@ -922,7 +922,7 @@ static bool invokeMain(JNIEnv *env, LaunchJob *job, std::string &err) {
     if (!strCls) {
         env->ExceptionClear();
         env->DeleteLocalRef(mainCls);
-        err = "kelas java/lang/String tidak ditemukan di JVM";
+        err = "java/lang/String class not found in JVM";
         return false;
     }
     jobjectArray jargs = env->NewObjectArray((jsize) gargs.size(), strCls, nullptr);
@@ -930,7 +930,7 @@ static bool invokeMain(JNIEnv *env, LaunchJob *job, std::string &err) {
         env->ExceptionClear();
         env->DeleteLocalRef(strCls);
         env->DeleteLocalRef(mainCls);
-        err = "gagal menyusun argumen mainClass.main";
+        err = "failed to build mainClass.main arguments";
         return false;
     }
     for (size_t i = 0; i < gargs.size(); ++i) {
@@ -982,13 +982,13 @@ static void launchViaPojav(LaunchJob *job, ArtThread &art) {
     argvS.push_back(job->mainClass);
     for (auto &g : splitLines(job->gameArgs)) argvS.push_back(g);
 
-    ALOGI("Menjalankan JVM (cadangan Pojav): mainClass=%s, %zu argumen, classpath %zu entri",
+    ALOGI("Launching JVM (Pojav fallback): mainClass=%s, %zu args, classpath %zu entries",
           job->mainClass.c_str(), argvS.size(), (size_t) (std::count(job->classpath.begin(), job->classpath.end(), ':') + 1));
 
     jclass strCls = artEnv->FindClass("java/lang/String");
     if (!strCls) {
         artEnv->ExceptionClear();
-        finishRun("GAGAL: kelas java/lang/String tidak ditemukan di ART");
+        finishRun("FAILED: java/lang/String class not found in ART");
         cleanupLaunch(job, artEnv);
         detachArt(art);
         return;
@@ -1002,7 +1002,7 @@ static void launchViaPojav(LaunchJob *job, ArtThread &art) {
     if (artEnv->ExceptionCheck() || !jargs) {
         artEnv->ExceptionDescribe();
         artEnv->ExceptionClear();
-        finishRun("GAGAL: gagal menyusun argumen VMLauncher.launchJVM");
+        finishRun("FAILED: failed to build VMLauncher.launchJVM arguments");
         cleanupLaunch(job, artEnv);
         detachArt(art);
         return;
@@ -1011,18 +1011,18 @@ static void launchViaPojav(LaunchJob *job, ArtThread &art) {
 
     g_pojav.vmStarted = true;
     g_vmCreated = true;
-    setStatus("MENJALANKAN: " + job->mainClass + " (JVM Pojav/VMLauncher)");
+    setStatus("RUNNING: " + job->mainClass + " (Pojav/VMLauncher JVM)");
     jint rc = g_pojav.launchJvm(artEnv, nullptr, jargs);
     artEnv->DeleteLocalRef(jargs);
     if (artEnv->ExceptionCheck()) {
         artEnv->ExceptionDescribe();
         artEnv->ExceptionClear();
-        finishRun("GAGAL: VMLauncher.launchJVM melempar exception (lihat logcat AxelBridge/AxelJvm)");
+        finishRun("FAILED: VMLauncher.launchJVM threw an exception (see logcat AxelBridge/AxelJvm)");
     } else if (rc != 0) {
-        finishRun("GAGAL: JVM Minecraft berhenti dengan kode " + std::to_string((int) rc) +
-                  " — cek logcat tag AxelJvm untuk pesan JVM-nya");
+        finishRun("FAILED: Minecraft JVM exited with code " + std::to_string((int) rc) +
+                  " — check logcat tag AxelJvm for the JVM message");
     } else {
-        finishRun("SELESAI: JVM Minecraft berhenti normal (VMLauncher)");
+        finishRun("FINISHED: Minecraft JVM exited normally (VMLauncher)");
     }
     cleanupLaunch(job, artEnv);
     detachArt(art);
@@ -1031,12 +1031,12 @@ static void launchViaPojav(LaunchJob *job, ArtThread &art) {
 static void runPojavLaunch(LaunchJob *job) {
     ArtThread art;
     if (!attachArt(art)) {
-        finishRun("GAGAL: thread game tidak bisa menempel ke ART");
+        finishRun("FAILED: game thread could not attach to ART");
         return;
     }
     std::string err;
     if (!prepareLaunch(job, art.env, false, err)) {
-        finishRun("GAGAL: " + err);
+        finishRun("FAILED: " + err);
         releaseSurfaceRef(job, art.env);
         detachArt(art);
         return;
@@ -1052,12 +1052,12 @@ static void runPojavLaunch(LaunchJob *job) {
 static void runAxelLaunch(LaunchJob *job) {
     ArtThread art;
     if (!attachArt(art)) {
-        finishRun("GAGAL: thread game tidak bisa menempel ke ART");
+        finishRun("FAILED: game thread could not attach to ART");
         return;
     }
     std::string err;
     if (!prepareLaunch(job, art.env, true, err)) {
-        finishRun("GAGAL: " + err);
+        finishRun("FAILED: " + err);
         releaseSurfaceRef(job, art.env);
         detachArt(art);
         return;
@@ -1092,12 +1092,12 @@ static void runAxelLaunch(LaunchJob *job) {
     CreateJvmT createJvm = jvmHandle ? (CreateJvmT) dlsym(jvmHandle, "JNI_CreateJavaVM") : nullptr;
     if (!createJvm) {
         if (g_pojav.launchJvm) {
-            setStatus("CADANGAN: JNI_CreateJavaVM tidak tersedia, memakai VMLauncher Pojav");
+            setStatus("FALLBACK: JNI_CreateJavaVM unavailable, using Pojav VMLauncher");
             loadJreNativeLibs(job->jvmHome, job->jvmLib);
             launchViaPojav(job, art);
             return;
         }
-        finishRun("GAGAL: simbol JNI_CreateJavaVM tidak ada di libjvm.so");
+        finishRun("FAILED: JNI_CreateJavaVM symbol missing from libjvm.so");
         cleanupLaunch(job, art.env);
         detachArt(art);
         return;
@@ -1117,32 +1117,32 @@ static void runAxelLaunch(LaunchJob *job) {
     vmArgs.options = jopts.data();
     vmArgs.ignoreUnrecognized = JNI_TRUE;
 
-    setStatus("MEMBUAT_JVM: " + std::to_string(jopts.size()) + " opsi (mesin Axel)");
+    setStatus("CREATING_JVM: " + std::to_string(jopts.size()) + " options (Axel engine)");
     JavaVM *vm = nullptr;
     JNIEnv *jenv = nullptr;
     jint rc = createJvm(&vm, (void **) &jenv, &vmArgs);
     if (rc != JNI_OK || !jenv) {
-        ALOGE("JNI_CreateJavaVM (mesin Axel) gagal rc=%d", (int) rc);
+        ALOGE("JNI_CreateJavaVM (Axel engine) failed rc=%d", (int) rc);
         if (g_pojav.launchJvm) {
-            setStatus("CADANGAN: mesin Axel gagal (rc=" + std::to_string((int) rc) +
-                      "), beralih ke VMLauncher Pojav");
+            setStatus("FALLBACK: Axel engine failed (rc=" + std::to_string((int) rc) +
+                      "), switching to Pojav VMLauncher");
             loadJreNativeLibs(job->jvmHome, job->jvmLib);
             launchViaPojav(job, art);
             return;
         }
-        finishRun("GAGAL: JNI_CreateJavaVM rc=" + std::to_string((int) rc) + " (mesin Axel)");
+        finishRun("FAILED: JNI_CreateJavaVM rc=" + std::to_string((int) rc) + " (Axel engine)");
         cleanupLaunch(job, art.env);
         detachArt(art);
         return;
     }
 
     g_vmCreated = true;
-    ALOGI("JVM dibuat oleh mesin Axel (rc=0, %zu opsi)", opts.size());
-    setStatus("MENJALANKAN: " + job->mainClass + " (mesin Axel)");
+    ALOGI("JVM created by the Axel engine (rc=0, %zu options)", opts.size());
+    setStatus("RUNNING: " + job->mainClass + " (Axel engine)");
     std::string mainErr;
     bool ok = invokeMain(jenv, job, mainErr);
-    if (ok) finishRun("SELESAI: JVM Minecraft berhenti normal (mesin Axel)");
-    else finishRun("GAGAL: " + mainErr);
+    if (ok) finishRun("FINISHED: Minecraft JVM exited normally (Axel engine)");
+    else finishRun("FAILED: " + mainErr);
     cleanupLaunch(job, art.env);
     detachArt(art);
 }
@@ -1162,7 +1162,7 @@ static void *gameThread(void *arg) {
         } else {
             // Bridge Pojav tidak tersedia (mis. libpojavexec.so belum dipasang):
             // jangan diam-diam pindah tanpa catatan; jatuh ke mesin Axel + status jujur.
-            setStatus("CADANGAN: bridge Pojav tidak tersedia, memakai mesin Axel");
+            setStatus("FALLBACK: Pojav bridge unavailable, using Axel engine");
             runAxelLaunch(job);
         }
     } else {
@@ -1204,11 +1204,11 @@ static std::string startGame(const std::string &runtimeRoot,
         if (fileExists(c)) { jvmLib = c; break; }
     }
     if (jvmLib.empty()) {
-        return "BELUM_TERSEDIA: libjvm.so tidak ditemukan. Unduh JRE17 Pojav dulu "
-               "(tombol “Unduh JRE17 Pojav” di tab Mainkan).";
+        return "NOT_AVAILABLE: libjvm.so not found. Download Pojav JRE17 first "
+               "(“Download Pojav JRE17” button in the Play panel).";
     }
     if (classpath.empty()) {
-        return "BELUM_TERSEDIA: classpath kosong — unduh file Minecraft dari tab Minecraft dulu.";
+        return "NOT_AVAILABLE: classpath is empty — download the Minecraft files from the Instance tab first.";
     }
 
     // Apakah libpojavexec.so ada? Dipakai untuk memilih jalur peluncuran.
@@ -1216,19 +1216,19 @@ static std::string startGame(const std::string &runtimeRoot,
 
     {
         std::lock_guard<std::mutex> lk(g_mu);
-        if (g_running) return "SEDANG_BERJALAN: game sudah berjalan.";
+        if (g_running) return "ALREADY_RUNNING: game is already running.";
         g_running = true;
     }
     if (g_vmCreated || (hasPojavExec && g_pojav.handle && g_pojav.vmStarted)) {
-        finishRun("GAGAL: JVM Minecraft sudah pernah dijalankan di proses ini. " +
-                  std::string("Tutup paksa aplikasi Axel (force stop) lalu buka lagi untuk bermain kembali."));
+        finishRun("FAILED: Minecraft JVM has already run in this process. " +
+                  std::string("Force stop the Axel app, then reopen it to play again."));
         return getStatus();
     }
 
     bool usePojavEngine = (envValue(envVec, "AXEL_ENGINE") == "pojav") && hasPojavExec && g_pojav.launchJvm;
-    setStatus("MENYIAPKAN: libjvm=" + jvmLib +
-              (usePojavEngine ? " (jalur Pojav/VMLauncher + bridge)"
-               : hasPojavExec ? " (mesin Axel + bridge Pojav)" : " (mesin Axel tanpa bridge)"));
+    setStatus("PREPARING: libjvm=" + jvmLib +
+              (usePojavEngine ? " (Pojav/VMLauncher path + bridge)"
+               : hasPojavExec ? " (Axel engine + Pojav bridge)" : " (Axel engine without bridge)"));
 
     LaunchJob *job = new LaunchJob();
     job->runtimeRoot = runtimeRoot;
@@ -1250,7 +1250,7 @@ static std::string startGame(const std::string &runtimeRoot,
         g_input.winH = toInt(envValue(envVec, "AXEL_WINDOW_HEIGHT"), 720);
         if (!g_input.handle) {
             // Belum terdaftar (mis. startGame dipanggil tidak lewat nativeStartGame).
-            finishRun("GAGAL: bridge input Pojav belum terdaftar");
+            finishRun("FAILED: Pojav input bridge is not registered");
             delete job;
             return getStatus();
         }
@@ -1264,12 +1264,12 @@ static std::string startGame(const std::string &runtimeRoot,
 
     pthread_t th;
     if (pthread_create(&th, nullptr, gameThread, job) != 0) {
-        finishRun("GAGAL: pthread_create gagal");
+        finishRun("FAILED: pthread_create failed");
         delete job;
         return getStatus();
     }
     pthread_detach(th);
-    return "MEMULAI: JVM Minecraft disiapkan di thread game";
+    return "STARTING: Minecraft JVM prepared on the game thread";
 }
 
 } // namespace axel
@@ -1310,8 +1310,8 @@ Java_com_axel_launcher_feature_launch_nativebridge_NativeBridge_nativeStartGame(
     // Daftarkan bridge input Pojav di ART dari thread Java ini (class loader
     // aplikasi). Bila libpojavexec.so tidak ada, jalur langsung yang dipakai.
     std::string regErr = axel::ensurePojavRegistered(env, libDir);
-    if (!regErr.empty() && regErr != "tidak-ada") {
-        std::string msg = "GAGAL: bridge Pojav tidak bisa dimuat: " + regErr;
+    if (!regErr.empty() && regErr != "none") {
+        std::string msg = "FAILED: Pojav bridge could not be loaded: " + regErr;
         // Kembalikan langsung tanpa memulai thread game.
         return env->NewStringUTF(msg.c_str());
     }

@@ -55,16 +55,16 @@ data class RuntimeStatus(
 
     /** Daftar kekurangan yang masih menghalangi — untuk ditampilkan apa adanya. */
     fun missing(): List<String> = buildList {
-        if (jvmUsed) add("sesi JVM sudah terpakai di proses ini — tutup paksa (force stop) aplikasi Axel lalu buka lagi")
-        if (!clientJarOk) add("client.jar resmi (berisi kelas utama)")
-        if (!versionJsonOk) add("version.json resmi")
-        if (!assetsOk) add("assets (objects) Mojang")
-        if (!librariesOk) add("libraries Mojang")
-        if (!nativesOk) add("natives linux")
-        if (!androidJvmPresent) add("OpenJDK untuk Android (JVM) — unduh JRE17 Pojav")
-        if (!lwjglBridgePresent) add("bridge Pojav (libpojavexec + LWJGL + GL4ES) — impor APK PojavLauncher resmi")
+        if (jvmUsed) add("JVM session already used in this process — force stop the Axel app and reopen it")
+        if (!clientJarOk) add("official client.jar (containing the main class)")
+        if (!versionJsonOk) add("official version.json")
+        if (!assetsOk) add("Mojang assets (objects)")
+        if (!librariesOk) add("Mojang libraries")
+        if (!nativesOk) add("linux natives")
+        if (!androidJvmPresent) add("OpenJDK for Android (JVM) — download Pojav JRE17")
+        if (!lwjglBridgePresent) add("Pojav bridge (libpojavexec + LWJGL + GL4ES) — import the official PojavLauncher APK")
         if (androidJvmPresent && lwjglBridgePresent && !bridgeLibraryLoaded) {
-            add("libaxelbridge.so (JNI) belum termuat — bangun dengan NDK (app/src/main/cpp)")
+            add("libaxelbridge.so (JNI) is not loaded — build it with the NDK (app/src/main/cpp)")
         }
     }
 }
@@ -112,7 +112,7 @@ class RuntimeManager(
         }.getOrNull()?.takeIf { it.isNotBlank() } ?: "net.minecraft.client.main.Main"
         val clientJarOk = jar.exists() && jar.length() > 0 && jarContainsClass(jar, expectedMain)
         // Muat libaxelbridge.so sekarang (aman & lazy) supaya status jujur: tanpa
-        // ini bridgeLibraryLoaded selalu false dan tombol "▶ Mainkan" tidak pernah muncul.
+        // this bridgeLibraryLoaded would stay false and the Play button would never appear.
         NativeBridge.ensureLoaded()
         RuntimeStatus(
             versionId = versionId,
@@ -151,7 +151,7 @@ class RuntimeManager(
                     val dest = File(runtimeRoot, safeName)
                     val canonicalDest = dest.canonicalPath
                     require(canonicalDest.startsWith(runtimeRoot.canonicalPath + File.separator)) {
-                        "Entry zip tidak aman: $name"
+                        "Unsafe zip entry: $name"
                     }
                     if (!entry.isDirectory) {
                         dest.parentFile?.mkdirs()
@@ -169,7 +169,7 @@ class RuntimeManager(
                     entry = zip.nextEntry
                 }
             }
-        } ?: error("Tidak dapat membuka zip runtime yang dipilih")
+        } ?: error("Could not open the selected runtime zip")
         extracted
     }
 
@@ -218,7 +218,7 @@ class RuntimeManager(
         val detail: MojangVersionDetail? = runCatching {
             Json { ignoreUnknownKeys = true }.decodeFromString<MojangVersionDetail>(versionJson.readText())
         }.getOrNull()
-        if (detail == null) warnings += "version.json tidak terbaca — memakai mainClass default dan library hasil pemindaian folder."
+        if (detail == null) warnings += "version.json unreadable — using the default mainClass and libraries scanned from the folder."
 
         var mainClass = detail?.mainClass?.takeIf { it.isNotBlank() } ?: profile.mainClass
         val assetIndexId = detail?.assetIndex?.id?.takeIf { it.isNotBlank() } ?: versionId
@@ -238,8 +238,8 @@ class RuntimeManager(
         var clientJarOk = false
         if (clientJar.exists() && clientJar.length() > 0) {
             if (jarContainsClass(clientJar, mainClass)) clientJarOk = true
-            else warnings += "client.jar untuk $versionId tidak berisi kelas utama $mainClass — unduh ulang file Minecraft."
-        } else warnings += "client.jar tidak ditemukan untuk $versionId."
+            else warnings += "client.jar for $versionId does not contain the main class $mainClass — re-download the Minecraft files."
+        } else warnings += "client.jar not found for $versionId."
 
         // 3) Library Mojang berlayout Maven, hanya yang lolos rule linux dan ada di disk.
         val libsRoot = File(minecraftRoot, "libraries")
@@ -257,7 +257,7 @@ class RuntimeManager(
                 val jar = File(libsRoot, "${group.replace('.', '/')}/$artifact/$version/$artifact-$version.jar")
                 if (jar.exists() && jar.length() > 0) cp += jar.absolutePath
                 else if (lib.downloads?.artifact?.url?.isNotBlank() == true) {
-                    warnings += "Library hilang: $artifact-$version.jar"
+                    warnings += "Missing library: $artifact-$version.jar"
                 }
             }
         } else {
@@ -278,16 +278,16 @@ class RuntimeManager(
                 loaderProfile.classpathJars.forEach { path ->
                     val f = File(path)
                     if (f.exists() && f.length() > 0) cp += path
-                    else warnings += "Library loader tidak ditemukan: " + f.name + " — jalankan Repair / buat ulang instance."
+                    else warnings += "Loader library not found: " + f.name + " — run Repair / recreate the instance."
                 }
                 if (loaderProfile.mainClass.isNotBlank()) loaderMainClass = loaderProfile.mainClass
                 if (loaderProfile.jvmArgs.isNotEmpty()) {
                     // disisipkan di depan daftar opsi JVM di bawah lewat baseJvmArgs tambahan
-                    warnings += "Loader " + loaderProfile.loader + " " + loaderProfile.loaderVersion + " terpasang."
+                    warnings += "Loader " + loaderProfile.loader + " " + loaderProfile.loaderVersion + " installed."
                 }
             } else {
-                warnings += "Profil loader (" + loaderProfile.loader + " untuk MC " + loaderProfile.minecraftVersion +
-                    ") tidak cocok dengan versi berjalan " + versionId + " — loader diabaikan."
+                warnings += "Loader profile (" + loaderProfile.loader + " for MC " + loaderProfile.minecraftVersion +
+                    ") does not match the running version " + versionId + " — loader ignored."
             }
         }
 
@@ -328,12 +328,12 @@ class RuntimeManager(
             else -> File(runtimeRoot, "jvm")
         }
         if (requiredJava > 17 && jre21Lib == null) {
-            warnings += "Versi ini butuh Java $requiredJava tetapi JRE21 belum terpasang — kemungkinan gagal dimuat."
+            warnings += "This version needs Java $requiredJava but JRE21 is not installed — it may fail to load."
         }
         if (installer?.isPojavBridgeInstalled() != true) {
-            warnings += "Bridge Pojav belum lengkap — impor APK PojavLauncher resmi lewat panel Mainkan (libpojavexec.so + libgl4es_114.so + lwjgl-glfw-classes.jar)."
+            warnings += "Pojav bridge is incomplete — import the official PojavLauncher APK via the Play panel (libpojavexec.so + libgl4es_114.so + lwjgl-glfw-classes.jar)."
         } else if (cp.none { it.endsWith("lwjgl-glfw-classes.jar") }) {
-            warnings += "lwjgl-glfw-classes.jar tidak ditemukan di runtime/lwjgl-bridge/jars — impor ulang APK Pojav."
+            warnings += "lwjgl-glfw-classes.jar not found in runtime/lwjgl-bridge/jars — import the Pojav APK again."
         }
 
         // Renderer grafis dari Setting (opengles3 / opengles2 / vulkan-eksperimental).
@@ -342,8 +342,8 @@ class RuntimeManager(
             else -> "opengles3"
         }
         if (rendererId == "vulkan") {
-            warnings += "Renderer Vulkan/Zink bersifat eksperimental dan butuh driver Vulkan + library Zink — " +
-                "bila gagal, kembali ke OpenGL ES 3 di Setting."
+            warnings += "The Vulkan/Zink renderer is experimental and requires a Vulkan driver + Zink library — " +
+                "if it fails, switch back to OpenGL ES 3 in Settings."
         }
         // Ukuran jendela GLFW (piksel) — sama dengan permukaan SurfaceView di GameScreen.
         val w = windowWidth.coerceAtLeast(320)

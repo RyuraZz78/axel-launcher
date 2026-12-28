@@ -89,7 +89,7 @@ object MicrosoftAuth {
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        throw MicrosoftAuthException("Tidak dapat terhubung ke Microsoft (" + (e.message ?: "jaringan") + "). Periksa internet lalu coba lagi.")
+        throw MicrosoftAuthException("Could not connect to Microsoft (" + (e.message ?: "network") + "). Check your internet connection and try again.")
     }
 
     private fun JsonObject.str(key: String): String? =
@@ -107,12 +107,12 @@ object MicrosoftAuth {
             .build()
         val res = execute(Request.Builder().url(DEVICE_CODE_URL).post(form).build())
         val obj = parseObject(res.body)
-            ?: throw MicrosoftAuthException("Jawaban server Microsoft tidak dikenali (HTTP " + res.code + ").")
+            ?: throw MicrosoftAuthException("Unrecognized Microsoft server response (HTTP " + res.code + ").")
         val deviceCode = obj.str("device_code")
         val userCode = obj.str("user_code")
         if (res.code != 200 || deviceCode == null || userCode == null) {
             val desc = obj.str("error_description") ?: obj.str("error") ?: ("HTTP " + res.code)
-            throw MicrosoftAuthException("Gagal meminta kode login Microsoft: " + desc)
+            throw MicrosoftAuthException("Failed to request a Microsoft login code: " + desc)
         }
         DeviceCodeInfo(
             deviceCode = deviceCode,
@@ -129,7 +129,7 @@ object MicrosoftAuth {
 
     private fun parseMsaToken(obj: JsonObject, fallbackRefresh: String?): MsaToken {
         val access = obj.str("access_token")
-            ?: throw MicrosoftAuthException("Token Microsoft tidak berisi access_token.")
+            ?: throw MicrosoftAuthException("The Microsoft token does not contain access_token.")
         return MsaToken(access, obj.str("refresh_token") ?: fallbackRefresh)
     }
 
@@ -147,7 +147,7 @@ object MicrosoftAuth {
         while (true) {
             currentCoroutineContext().ensureActive()
             if (System.currentTimeMillis() > deadline) {
-                throw MicrosoftAuthException("Kode login kedaluwarsa. Tutup lalu ulangi login untuk mendapat kode baru.")
+                throw MicrosoftAuthException("The login code expired. Close and retry login to get a new code.")
             }
             val form = FormBody.Builder()
                 .add("client_id", CLIENT_ID)
@@ -164,23 +164,23 @@ object MicrosoftAuth {
             when (obj?.str("error")) {
                 "authorization_pending" -> { /* pengguna belum selesai */ }
                 "slow_down" -> interval = (interval + 5).coerceAtMost(30)
-                "expired_token" -> throw MicrosoftAuthException("Kode login kedaluwarsa. Tutup lalu ulangi login untuk mendapat kode baru.")
-                "authorization_declined", "access_denied" -> throw MicrosoftAuthException("Login dibatalkan di halaman Microsoft.")
-                "bad_verification_code" -> throw MicrosoftAuthException("Kode login tidak valid. Tutup lalu ulangi login.")
+                "expired_token" -> throw MicrosoftAuthException("The login code expired. Close and retry login to get a new code.")
+                "authorization_declined", "access_denied" -> throw MicrosoftAuthException("Login was cancelled on the Microsoft page.")
+                "bad_verification_code" -> throw MicrosoftAuthException("Invalid login code. Close and retry login.")
                 else -> if (res.code != 200) {
-                    throw MicrosoftAuthException("Login Microsoft gagal: " + (tokenError(obj) ?: ("HTTP " + res.code)))
+                    throw MicrosoftAuthException("Microsoft login failed: " + (tokenError(obj) ?: ("HTTP " + res.code)))
                 }
             }
             delay(interval * 1000L)
         }
         @Suppress("UNREACHABLE_CODE")
-        throw MicrosoftAuthException("Login Microsoft gagal.")
+        throw MicrosoftAuthException("Microsoft login failed.")
     }
 
     /** Perbarui token Minecraft memakai refresh token Microsoft yang tersimpan. */
     suspend fun refresh(account: MicrosoftAccount): MicrosoftAccount = withContext(Dispatchers.IO) {
         if (account.refreshToken.isBlank()) {
-            throw MicrosoftAuthException("Sesi login sudah tidak berlaku. Silakan login ulang dengan akun Microsoft.")
+            throw MicrosoftAuthException("The login session is no longer valid. Please sign in again with your Microsoft account.")
         }
         val form = FormBody.Builder()
             .add("client_id", CLIENT_ID)
@@ -193,7 +193,7 @@ object MicrosoftAuth {
         val access = obj?.str("access_token")
         if (res.code != 200 || obj == null || access == null) {
             throw MicrosoftAuthException(
-                "Sesi login Microsoft kedaluwarsa (" + (tokenError(obj) ?: ("HTTP " + res.code)) + "). Silakan login ulang."
+                "Microsoft login session expired (" + (tokenError(obj) ?: ("HTTP " + res.code)) + "). Please sign in again."
             )
         }
         val msa = parseMsaToken(obj, account.refreshToken)
@@ -225,7 +225,7 @@ object MicrosoftAuth {
 
     private fun authenticateXboxLive(msaAccessToken: String): XboxToken {
         // Token MBI_SSL memakai rps ticket "t=<token>"; sebagian akun menerima "d=".
-        var lastError = "HTTP tidak diketahui"
+        var lastError = "unknown HTTP error"
         for (prefix in listOf("t=", "d=")) {
             val body = buildJsonObject {
                 put("Properties", buildJsonObject {
@@ -244,7 +244,7 @@ object MicrosoftAuth {
             val detail = obj?.str("XErr") ?: obj?.str("Message") ?: obj?.str("error") ?: ""
             lastError = ("HTTP " + res.code + " " + detail).trim()
         }
-        throw MicrosoftAuthException("Gagal masuk ke Xbox Live (" + lastError + "). Coba lagi nanti.")
+        throw MicrosoftAuthException("Failed to sign in to Xbox Live (" + lastError + "). Try again later.")
     }
 
     private fun xuiUhs(obj: JsonObject?): String? = runCatching {
@@ -269,11 +269,11 @@ object MicrosoftAuth {
         if (res.code == 200 && token != null && uhs != null) return XboxToken(token, uhs)
         val xerr = obj?.str("XErr")
         val msg = when (xerr) {
-            "2148916233" -> "Akun Microsoft ini belum memiliki akun Xbox. Buat profil Xbox di xbox.com lalu coba lagi."
-            "2148916238" -> "Akun ini terdaftar sebagai anak (di bawah 18 tahun). Minta izin lewat Microsoft Family lalu coba lagi."
-            "2148916235" -> "Xbox Live tidak tersedia di negara/wilayah akun ini."
-            "2148916227" -> "Akun Xbox ini diblokir (banned) dari layanan Xbox Live."
-            else -> "Xbox Live menolak login (kode " + (xerr ?: ("HTTP " + res.code)) + ")."
+            "2148916233" -> "This Microsoft account has no Xbox account yet. Create an Xbox profile at xbox.com and try again."
+            "2148916238" -> "This account is registered as a child (under 18). Ask for permission via Microsoft Family and try again."
+            "2148916235" -> "Xbox Live is not available in this account's country/region."
+            "2148916227" -> "This Xbox account is banned from Xbox Live."
+            else -> "Xbox Live rejected the login (code " + (xerr ?: ("HTTP " + res.code)) + ")."
         }
         throw MicrosoftAuthException(msg)
     }
@@ -287,7 +287,7 @@ object MicrosoftAuth {
         val token = obj?.str("access_token")
         if (res.code != 200 || token == null) {
             val detail = obj?.str("errorMessage") ?: obj?.str("error") ?: ("HTTP " + res.code)
-            throw MicrosoftAuthException("Login ke layanan Minecraft gagal (" + detail + ").")
+            throw MicrosoftAuthException("Login to the Minecraft service failed (" + detail + ").")
         }
         val expiresIn = obj.str("expires_in")?.toLongOrNull() ?: 86400L
         return token to expiresIn
@@ -301,12 +301,12 @@ object MicrosoftAuth {
         val res = execute(req)
         val obj = parseObject(res.body)
         if (res.code == 404) {
-            throw MicrosoftAuthException("Akun Microsoft ini tidak memiliki Minecraft: Java Edition (atau belum membuat profil Minecraft).")
+            throw MicrosoftAuthException("This Microsoft account does not own Minecraft: Java Edition (or has not created a Minecraft profile yet).")
         }
         val name = obj?.str("name")
         val id = obj?.str("id")
         if (res.code != 200 || obj == null || name == null || id == null) {
-            throw MicrosoftAuthException("Gagal mengambil profil Minecraft (HTTP " + res.code + ").")
+            throw MicrosoftAuthException("Failed to fetch the Minecraft profile (HTTP " + res.code + ").")
         }
         val skinUrl = runCatching {
             ((obj["skins"] as? JsonArray)?.firstOrNull() as? JsonObject)?.str("url")

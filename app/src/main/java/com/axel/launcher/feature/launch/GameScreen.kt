@@ -38,6 +38,9 @@ import com.axel.launcher.feature.music.MusicPlayerController
 import com.axel.launcher.feature.touchcontrol.OverlayFeature
 import com.axel.launcher.feature.touchcontrol.OverlayTheme
 import com.axel.launcher.feature.touchcontrol.TouchOverlay
+import com.axel.launcher.feature.ui.IconLabel
+import com.axel.launcher.feature.ui.MinimalIcon
+import com.axel.launcher.feature.ui.MinimalIconKind
 import kotlinx.coroutines.delay
 
 /**
@@ -120,7 +123,7 @@ private fun GameScreenBody(
     musicController: MusicPlayerController? = null,
 ) {
     val context = LocalContext.current
-    var statusText by remember { mutableStateOf("Memulai bridge native…") }
+    var statusText by remember { mutableStateOf("Starting native bridge…") }
     var surfaceRef by remember { mutableStateOf<android.view.Surface?>(null) }
     var started by remember { mutableStateOf(false) }
     var showExitConfirm by remember { mutableStateOf(false) }
@@ -132,31 +135,32 @@ private fun GameScreenBody(
         if (surf != null && surf.isValid && !started) {
             started = true
             val result = runCatching { NativeBridge.startGame(surf, args, env) }
-            statusText = result.getOrElse { "GAGAL: ${it.message ?: "bridge tidak bisa dipanggil"}" }
+            statusText = result.getOrElse { "FAILED: ${it.message ?: "bridge could not be called"}" }
         }
         onDispose { /* Surface dilepas oleh SurfaceView holders; tidak disimpan */ }
     }
 
-    // Pantau status bridge tiap 500 ms: MEMUAT_JVM → MEMBUAT_JVM → MENJALANKAN →
-    // SELESAI / GAGAL. Dihentikan otomatis saat composable ini keluar dari komposisi.
+    // Poll bridge status every 500 ms: LOADING_JVM → CREATING_JVM → RUNNING →
+    // FINISHED / FAILED. Stops automatically when this composable leaves composition.
     LaunchedEffect(started) {
         if (!started) return@LaunchedEffect
         while (true) {
             val s = NativeBridge.status()
-            if (s.isNotBlank() && s != "Siap.") statusText = s
+            if (s.isNotBlank() && s != "Siap." && s != "Ready.") statusText = s
             delay(500)
         }
     }
 
-    val failed = statusText.startsWith("BELUM_TERSEDIA") || statusText.startsWith("GAGAL") ||
-        statusText.startsWith("Gagal")
-    val finished = statusText.startsWith("SELESAI")
+    val failed = statusText.startsWith("BELUM_TERSEDIA") || statusText.startsWith("NOT_AVAILABLE") ||
+        statusText.startsWith("GAGAL") || statusText.startsWith("FAILED") || statusText.startsWith("Gagal")
+    val finished = statusText.startsWith("SELESAI") || statusText.startsWith("FINISHED")
     // Setelah bridge mulai bekerja, JVM hanya bisa dijalankan sekali per proses.
     // Keluar dari GameScreen saat JVM berjalan menghancurkan Surface yang masih
     // dipakai native (aplikasi ikut tertutup tanpa penjelasan), jadi tombol
     // Keluar meminta konfirmasi tutup paksa.
     val running = started && !failed && !finished &&
-        !statusText.startsWith("BELUM_TERSEDIA") && !statusText.startsWith("SEDANG_BERJALAN")
+        !statusText.startsWith("BELUM_TERSEDIA") && !statusText.startsWith("NOT_AVAILABLE") &&
+        !statusText.startsWith("SEDANG_BERJALAN") && !statusText.startsWith("ALREADY_RUNNING")
     val requestExit: () -> Unit = { if (running) showExitConfirm = true else onExit() }
 
     Box(modifier.fillMaxSize().background(Color.Black)) {
@@ -232,7 +236,7 @@ private fun GameScreenBody(
             onButton = { feature, pressed ->
                 when (feature) {
                     // Gerak & hotbar ditangani lewat onJoystick/onHotbarSlot.
-                    OverlayFeature.JOYSTICK, OverlayFeature.DPAD, OverlayFeature.HOTBAR,
+                    OverlayFeature.JOYSTICK, OverlayFeature.DPAD,
                     OverlayFeature.CAMERA_GESTURE -> Unit
                     OverlayFeature.ATTACK -> NativeBridge.sendInput(
                         if (pressed) NativeBridge.InputEvent.MOUSE_DOWN else NativeBridge.InputEvent.MOUSE_UP,
@@ -248,7 +252,6 @@ private fun GameScreenBody(
                             OverlayFeature.JUMP -> 32        // Space
                             OverlayFeature.SNEAK -> 340      // Left Shift
                             OverlayFeature.SPRINT -> 341     // Left Control
-                            OverlayFeature.FLY -> 32         // Space (lompat ganda untuk terbang)
                             OverlayFeature.INVENTORY -> 69   // E
                             OverlayFeature.CHAT -> 84        // T
                             OverlayFeature.DROP -> 81        // Q
@@ -274,7 +277,7 @@ private fun GameScreenBody(
             },
         )
 
-        // Kontrol musik di dalam game: tombol ♪ di kanan atas membuka panel
+        // Kontrol musik di dalam game: tombol musik di kanan atas membuka panel
         // ganti lagu, putar/jeda, berhenti, geser posisi, dan volume.
         musicController?.let { controller ->
             InGameMusicControls(
@@ -293,7 +296,7 @@ private fun GameScreenBody(
             ) {
                 Column(Modifier.padding(16.dp)) {
                     Text(
-                        if (finished) "Game ditutup" else "Game tidak bisa dimulai",
+                        if (finished) "Game closed" else "Game could not start",
                         style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
                     )
                     Spacer(Modifier.height(6.dp))
@@ -308,13 +311,13 @@ private fun GameScreenBody(
                     if (!finished) {
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            "Buka tab Instance, pilih instance, lalu tekan ▶ Mainkan.",
+                            "Open the Instance tab, select an instance, then press Play.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     Spacer(Modifier.height(10.dp))
-                    Button(onClick = onExit) { Text("← Kembali ke Launcher") }
+                    Button(onClick = onExit) { IconLabel(MinimalIconKind.BACK, "Back to Launcher") }
                 }
             }
         } else {
@@ -331,41 +334,46 @@ private fun GameScreenBody(
                 ) {
                     Text(statusText, color = Color.White, style = MaterialTheme.typography.labelSmall)
                     Spacer(Modifier.width(8.dp))
-                    TextButton(onClick = requestExit) { Text("Keluar", color = Color.White) }
+                    TextButton(onClick = requestExit) { Text("Exit", color = Color.White) }
                 }
                 warnings.forEach { w ->
-                    Text(
-                        "⚠ $w",
-                        color = Color(0xFFFFD54F),
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier
+                    Row(
+                        Modifier
                             .padding(top = 4.dp)
                             .background(Color.Black.copy(alpha = 0.70f), RoundedCornerShape(8.dp))
                             .padding(horizontal = 8.dp, vertical = 2.dp),
-                    )
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        MinimalIcon(MinimalIconKind.WARNING, Modifier.size(12.dp), Color(0xFFFFD54F))
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            w,
+                            color = Color(0xFFFFD54F),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
                 }
             }
         }
         if (showExitConfirm) {
             AlertDialog(
                 onDismissRequest = { showExitConfirm = false },
-                title = { Text("Tutup paksa aplikasi?") },
+                title = { Text("Force close app?") },
                 text = {
                     Text(
-                        "JVM Minecraft masih berjalan dan hanya bisa dijalankan sekali per proses. " +
-                            "Keluar sekarang menghentikan proses aplikasi; progres game yang belum " +
-                            "tersimpan bisa hilang. Tutup game lewat menu Jeda → Simpan & Keluar " +
-                            "bila memungkinkan, atau matikan proses dari pengaturan Android."
+                        "The Minecraft JVM is still running and can only run once per process. " +
+                            "Exiting now kills the app process; unsaved game progress may be lost. " +
+                            "Quit the game via the Pause menu → Save & Quit if possible, or stop the process from Android settings."
                     )
                 },
                 confirmButton = {
                     TextButton(onClick = {
                         showExitConfirm = false
                         android.os.Process.killProcess(android.os.Process.myPid())
-                    }) { Text("Tutup Paksa") }
+                    }) { Text("Force Close") }
                 },
                 dismissButton = {
-                    TextButton(onClick = { showExitConfirm = false }) { Text("Batal") }
+                    TextButton(onClick = { showExitConfirm = false }) { Text("Cancel") }
                 },
             )
         }
@@ -383,9 +391,8 @@ private fun formatMusicMs(ms: Long): String {
 
 /**
  * Panel musik ringkas di dalam layar game.
- * Tersembunyi sebagai tombol kecil "♪" di kanan atas; saat diketuk terbuka panel
- * berisi judul/artis, ⏮ ganti ke lagu sebelumnya, ▶/⏸ putar-jeda, ⏭ lagu
- * berikutnya, ⏹ berhenti, slider posisi, dan slider volume.
+ * Hidden as a small music button at the top right; tapping it opens a panel
+ * with title/artist, previous, play/pause, next, stop, a seek slider, and a volume slider.
  */
 @Composable
 private fun InGameMusicControls(
@@ -407,10 +414,10 @@ private fun InGameMusicControls(
                     .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("♪", color = Color.White, style = MaterialTheme.typography.titleMedium)
+                MinimalIcon(MinimalIconKind.MUSIC, Modifier.size(18.dp), Color.White)
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    state.title?.takeIf { it.isNotBlank() } ?: "Musik",
+                    state.title?.takeIf { it.isNotBlank() } ?: "Music",
                     color = Color.White,
                     style = MaterialTheme.typography.labelSmall,
                     maxLines = 1,
@@ -427,15 +434,17 @@ private fun InGameMusicControls(
                     Modifier.padding(10.dp).verticalScroll(rememberScrollState())
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        MinimalIcon(MinimalIconKind.MUSIC, Modifier.size(14.dp), Color.White)
+                        Spacer(Modifier.width(6.dp))
                         Text(
-                            "♪ " + (state.title ?: "Belum ada lagu"),
+                            state.title ?: "No track yet",
                             color = Color.White,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             modifier = Modifier.weight(1f),
                         )
-                        TextButton(onClick = { expanded = false }) { Text("Tutup", color = Color.White) }
+                        TextButton(onClick = { expanded = false }) { Text("Close", color = Color.White) }
                     }
                     state.artist?.let { artist ->
                         Text(
@@ -453,7 +462,7 @@ private fun InGameMusicControls(
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                "Mengambil stream YouTube Music…",
+                                "Fetching YouTube Music stream…",
                                 color = Color.White,
                                 style = MaterialTheme.typography.labelSmall,
                             )
@@ -488,25 +497,25 @@ private fun InGameMusicControls(
                             onClick = { controller.prev() },
                             enabled = hasTracks && !state.resolving,
                             contentPadding = compact,
-                        ) { Text("⏮") }
+                        ) { MinimalIcon(MinimalIconKind.PREV, Modifier.size(16.dp), MaterialTheme.colorScheme.onSurface) }
                         Spacer(Modifier.width(4.dp))
                         Button(
                             onClick = { controller.toggle() },
                             enabled = hasTracks && !state.resolving,
                             contentPadding = compact,
-                        ) { Text(if (state.isPlaying) "⏸" else "▶") }
+                        ) { MinimalIcon(if (state.isPlaying) MinimalIconKind.PAUSE else MinimalIconKind.PLAY, Modifier.size(16.dp)) }
                         Spacer(Modifier.width(4.dp))
                         OutlinedButton(
                             onClick = { controller.next() },
                             enabled = hasTracks && !state.resolving,
                             contentPadding = compact,
-                        ) { Text("⏭") }
+                        ) { MinimalIcon(MinimalIconKind.NEXT, Modifier.size(16.dp), MaterialTheme.colorScheme.onSurface) }
                         Spacer(Modifier.width(4.dp))
                         OutlinedButton(
                             onClick = { controller.stop() },
                             enabled = state.isPlaying || state.resolving || state.positionMs > 0,
                             contentPadding = compact,
-                        ) { Text("⏹") }
+                        ) { MinimalIcon(MinimalIconKind.STOP, Modifier.size(16.dp), MaterialTheme.colorScheme.onSurface) }
                     }
                     Spacer(Modifier.height(4.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -537,7 +546,7 @@ private fun InGameMusicControls(
                             enabled = !state.searching,
                             placeholder = {
                                 Text(
-                                    "Cari lagu/artis…",
+                                    "Search songs/artists…",
                                     color = Color.White.copy(alpha = 0.6f),
                                     style = MaterialTheme.typography.labelSmall,
                                 )
@@ -562,7 +571,7 @@ private fun InGameMusicControls(
                             onClick = { controller.search(query) },
                             enabled = !state.searching,
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        ) { Text(if (state.searching) "…" else "Cari") }
+                        ) { if (state.searching) Text("…") else MinimalIcon(MinimalIconKind.SEARCH, Modifier.size(16.dp)) }
                     }
                     if (state.searching) {
                         Spacer(Modifier.height(4.dp))
@@ -572,7 +581,7 @@ private fun InGameMusicControls(
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                "Mencari di YouTube Music…",
+                                "Searching YouTube Music…",
                                 color = Color.White,
                                 style = MaterialTheme.typography.labelSmall,
                             )
@@ -582,14 +591,14 @@ private fun InGameMusicControls(
                         Spacer(Modifier.height(4.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                "Hasil YouTube Music (" + state.results.size + ")",
+                                "YouTube Music results (" + state.results.size + ")",
                                 color = Color.White,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.weight(1f),
                             )
                             TextButton(onClick = { controller.clearSearch() }) {
-                                Text("Tutup", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                                Text("Close", color = Color.White, style = MaterialTheme.typography.labelSmall)
                             }
                         }
                         LazyColumn(
@@ -626,12 +635,17 @@ private fun InGameMusicControls(
                                         onClick = { controller.playTrack(track) },
                                         enabled = !state.resolving,
                                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-                                    ) { Text("▶", color = Color.White) }
+                                    ) { MinimalIcon(MinimalIconKind.PLAY, Modifier.size(16.dp), Color.White) }
                                     TextButton(
                                         onClick = { controller.addToPlaylist(track) },
                                         enabled = !inPlaylist,
                                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-                                    ) { Text(if (inPlaylist) "✓" else "＋", color = Color.White) }
+                                    ) {
+                                        MinimalIcon(
+                                            if (inPlaylist) MinimalIconKind.CHECK else MinimalIconKind.PLUS,
+                                            Modifier.size(16.dp), Color.White,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -639,7 +653,7 @@ private fun InGameMusicControls(
                     if (state.tracks.isNotEmpty()) {
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            "Playlist: " + state.tracks.size + " lagu · ganti dengan ⏮ / ⏭",
+                            "Playlist: " + state.tracks.size + " tracks · switch with previous / next",
                             color = Color.White.copy(alpha = 0.65f),
                             style = MaterialTheme.typography.labelSmall,
                         )

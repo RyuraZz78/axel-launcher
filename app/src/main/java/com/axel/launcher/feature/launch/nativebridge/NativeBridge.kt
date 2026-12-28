@@ -65,9 +65,9 @@ object NativeBridge {
      */
     fun startGame(surface: Any?, args: List<String>, env: Map<String, String>): String {
         check(ensureLoaded()) {
-            "libaxelbridge.so belum termuat (${loadError ?: "belum dicoba"}). " +
-                "Bangun dengan NDK (app/src/main/cpp/CMakeLists.txt) lalu pasang " +
-                "OpenJDK-Android + bridge LWJGL ke filesDir/runtime/."
+            "libaxelbridge.so is not loaded (${loadError ?: "not tried yet"}). " +
+                "Build it with the NDK (app/src/main/cpp/CMakeLists.txt) then install " +
+                "OpenJDK-Android + the LWJGL bridge into filesDir/runtime/."
         }
         return nativeStartGame(surface, args.toTypedArray(), env.entries.map { "${it.key}=${it.value}" }.toTypedArray())
     }
@@ -80,8 +80,8 @@ object NativeBridge {
      * library belum termuat.
      */
     fun status(): String {
-        if (!ensureLoaded()) return "BELUM_TERSEDIA: libaxelbridge.so belum termuat (${loadError ?: "belum dicoba"})"
-        return runCatching { nativeStatus() }.getOrElse { "GAGAL: status bridge tidak terbaca: ${it.message}" }
+        if (!ensureLoaded()) return "NOT_AVAILABLE: libaxelbridge.so is not loaded (${loadError ?: "not tried yet"})"
+        return runCatching { nativeStatus() }.getOrElse { "FAILED: bridge status unreadable: ${it.message}" }
     }
 
     /**

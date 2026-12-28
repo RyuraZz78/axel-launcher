@@ -34,15 +34,15 @@ object GameSettings {
     val renderers: List<RendererOption> = listOf(
         RendererOption(
             "opengles3", "OpenGL ES 3 (GL4ES)",
-            "Default. Kompatibilitas paling luas."
+            "Default. Widest compatibility."
         ),
         RendererOption(
             "opengles2", "OpenGL ES 2 (GL4ES)",
-            "Lebih ringan untuk GPU lama."
+            "Lighter for older GPUs."
         ),
         RendererOption(
-            "vulkan", "Vulkan / Zink (eksperimental)",
-            "Eksperimental — bisa gagal di banyak HP.",
+            "vulkan", "Vulkan / Zink (experimental)",
+            "Experimental — may fail on many phones.",
             experimental = true,
         ),
     )
@@ -53,7 +53,7 @@ object GameSettings {
         854 to 480, 1280 to 720, 1600 to 900, 1920 to 1080, 2560 to 1440,
     )
 
-    fun fpsLabel(fps: Int): String = if (fps <= 0) "Tak terbatas" else "$fps FPS"
+    fun fpsLabel(fps: Int): String = if (fps <= 0) "Unlimited" else "$fps FPS"
 
     fun load(context: Context): LaunchSettings {
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

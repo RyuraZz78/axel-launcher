@@ -11,6 +11,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.axel.launcher.feature.ui.IconLabel
+import com.axel.launcher.feature.ui.MinimalIcon
+import com.axel.launcher.feature.ui.MinimalIconKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -41,10 +44,10 @@ private fun InfoPill(text: String) {
 private fun StatusPill(status: InstanceStatus) {
     val (label, container, content) = when (status) {
         InstanceStatus.TERPASANG -> Triple("Installed", MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
-        InstanceStatus.MENGUNDUH -> Triple("Mengunduh", MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
-        InstanceStatus.BELUM_DIUNDUH -> Triple("Belum diunduh", MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant)
-        InstanceStatus.RUSAK -> Triple("Rusak", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
-        InstanceStatus.PERLU_PERBAIKAN -> Triple("Perlu perbaikan", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
+        InstanceStatus.MENGUNDUH -> Triple("Downloading", MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
+        InstanceStatus.BELUM_DIUNDUH -> Triple("Not downloaded", MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant)
+        InstanceStatus.RUSAK -> Triple("Broken", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
+        InstanceStatus.PERLU_PERBAIKAN -> Triple("Needs repair", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
     }
     Surface(shape = RoundedCornerShape(8.dp), color = container) {
         Text(label, Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
@@ -119,7 +122,7 @@ fun ManageInstanceCard(
         scope.launch {
             runCatching { block() }
                 .onSuccess { message = it; messageError = false; onChanged(); dataTick++ }
-                .onFailure { message = "Gagal: " + (it.message ?: "kesalahan tidak diketahui"); messageError = true }
+                .onFailure { message = "Failed: " + (it.message ?: "unknown error"); messageError = true }
             busy = false
         }
     }
@@ -170,8 +173,8 @@ fun ManageInstanceCard(
             Spacer(Modifier.height(6.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 InfoPill("RAM " + instance.allocatedRamMb + " MB")
-                InfoPill("Mod " + instance.modCount)
-                InfoPill("Data " + (dataSize?.let { formatBytes(it) } ?: "…"))
+                InfoPill("Mods " + instance.modCount)
+                InfoPill("Size " + (dataSize?.let { formatBytes(it) } ?: "…"))
             }
             if (instance.status == InstanceStatus.RUSAK || instance.status == InstanceStatus.PERLU_PERBAIKAN) {
                 instance.lastError?.takeIf { it.isNotBlank() }?.let {
@@ -182,9 +185,10 @@ fun ManageInstanceCard(
             }
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onPlay, modifier = Modifier.weight(1f), enabled = !busy) { Text("▶ PLAY", fontWeight = FontWeight.Bold) }
+                Button(onClick = onPlay, modifier = Modifier.weight(1f), enabled = !busy) { IconLabel(MinimalIconKind.PLAY, "PLAY", tint = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold) }
                 OutlinedButton(onClick = { showManage = !showManage }, modifier = Modifier.weight(1f)) {
-                    Text(if (showManage) "Tutup Manage" else "⚙ Manage")
+                    if (showManage) IconLabel(MinimalIconKind.CLOSE, "Close Manage", tint = MaterialTheme.colorScheme.onSurface)
+                    else IconLabel(MinimalIconKind.GEAR, "Manage", tint = MaterialTheme.colorScheme.onSurface)
                 }
             }
 
@@ -205,7 +209,7 @@ fun ManageInstanceCard(
                 Spacer(Modifier.height(10.dp))
 
                 // ── 1) Konfigurasi peluncuran ──
-                ManageSection("Konfigurasi Peluncuran") {
+                ManageSection("Launch Configuration") {
                     OutlinedTextField(ramDraft, { ramDraft = it.filter(Char::isDigit).take(5) },
                         Modifier.fillMaxWidth(), label = { Text("RAM (MB)") }, singleLine = true)
                     Spacer(Modifier.height(6.dp))
@@ -214,13 +218,13 @@ fun ManageInstanceCard(
                     Spacer(Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(wDraft, { wDraft = it.filter(Char::isDigit).take(4) },
-                            Modifier.weight(1f), label = { Text("Lebar") }, singleLine = true)
+                            Modifier.weight(1f), label = { Text("Width") }, singleLine = true)
                         OutlinedTextField(hDraft, { hDraft = it.filter(Char::isDigit).take(4) },
-                            Modifier.weight(1f), label = { Text("Tinggi") }, singleLine = true)
+                            Modifier.weight(1f), label = { Text("Height") }, singleLine = true)
                     }
                     Spacer(Modifier.height(6.dp))
                     OutlinedTextField(extraArgs, { extraArgs = it }, Modifier.fillMaxWidth(),
-                        label = { Text("Argumen JVM tambahan (pisah spasi)") }, singleLine = true)
+                        label = { Text("Extra JVM arguments (space-separated)") }, singleLine = true)
                     Spacer(Modifier.height(8.dp))
                     Button(onClick = {
                         run {
@@ -231,15 +235,15 @@ fun ManageInstanceCard(
                                     resolutionHeight = (hDraft.toIntOrNull() ?: 720).coerceIn(240, 2160),
                                     extraJvmArgs = extraArgs)
                             }
-                            "Konfigurasi tersimpan."
+                            "Configuration saved."
                         }
-                    }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Simpan Konfigurasi") }
+                    }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { IconLabel(MinimalIconKind.CHECK, "Save Configuration", tint = MaterialTheme.colorScheme.onPrimary) }
                 }
 
                 Spacer(Modifier.height(8.dp))
 
                 // ── 2) Data & arsip ──
-                ManageSection("Data & Arsip") {
+                ManageSection("Data & Archives") {
                     if (folderCounts.isNotEmpty()) {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             folderCounts.forEach { (label, count) ->
@@ -248,13 +252,13 @@ fun ManageInstanceCard(
                         }
                         Spacer(Modifier.height(6.dp))
                     }
-                    Text("Folder instance terisolasi (game/mods, game/saves, game/config, dll.) — tidak tercampur dengan instance lain. Runtime JRE & library Mojang dipakai bersama.",
+                    Text("Instance folder is isolated (game/mods, game/saves, game/config, etc.) — not shared with other instances. JRE runtime & Mojang libraries are shared.",
                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        OutlinedButton(onClick = { run { val c = repo.duplicate(instance.id); "Diduplikasi: " + (c?.name ?: "-") } },
+                        OutlinedButton(onClick = { run { val c = repo.duplicate(instance.id); "Duplicated: " + (c?.name ?: "-") } },
                             enabled = !busy, modifier = Modifier.weight(1f)) { Text("Duplicate", maxLines = 1) }
-                        OutlinedButton(onClick = { run { val b = repo.backupInstance(instance.id); "Backup dibuat: " + (b?.name ?: "(gagal)") } },
+                        OutlinedButton(onClick = { run { val b = repo.backupInstance(instance.id); "Backup created: " + (b?.name ?: "(failed)") } },
                             enabled = !busy, modifier = Modifier.weight(1f)) { Text("Backup", maxLines = 1) }
                     }
                     Spacer(Modifier.height(6.dp))
@@ -264,15 +268,15 @@ fun ManageInstanceCard(
                                 val destDir = File(repo.instanceDir(instance.id), "exports").apply { mkdirs() }
                                 val f = File(destDir, instance.name.replace(Regex("[^A-Za-z0-9._-]"), "_") + ".zip")
                                 repo.exportInstance(instance.id, f)
-                                "Export: " + f.absolutePath
+                                "Exported: " + f.absolutePath
                             }
                         }, enabled = !busy, modifier = Modifier.weight(1f)) { Text("Export .zip", maxLines = 1) }
                         OutlinedButton(onClick = {
                             run {
                                 val report = repo.inspect(instance.id)
-                                if (report.problems.isEmpty()) "Sehat. " + report.fixed.joinToString("; ")
-                                else "Masalah: " + report.problems.joinToString("; ") +
-                                    (if (report.fixed.isNotEmpty()) " | Diperbaiki: " + report.fixed.joinToString("; ") else "")
+                                if (report.problems.isEmpty()) "Healthy. " + report.fixed.joinToString("; ")
+                                else "Problems: " + report.problems.joinToString("; ") +
+                                    (if (report.fixed.isNotEmpty()) " | Repaired: " + report.fixed.joinToString("; ") else "")
                             }
                         }, enabled = !busy, modifier = Modifier.weight(1f)) { Text("Repair", maxLines = 1) }
                     }
@@ -288,16 +292,16 @@ fun ManageInstanceCard(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(Modifier.padding(10.dp)) {
-                        Text("Hapus Instance", style = MaterialTheme.typography.labelLarge,
+                        Text("Delete Instance", style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error)
                         Spacer(Modifier.height(3.dp))
-                        Text("Menghapus permanen folder instance ini dari perangkat: mods, saves, config, resourcepacks, shaderpacks, screenshots, modpacks, loaderlibs, backups, exports, dan metadata. Tidak bisa dibatalkan.",
+                        Text("Permanently deletes this instance folder from the device: mods, saves, config, resourcepacks, shaderpacks, screenshots, modpacks, loaderlibs, backups, exports, and metadata. This cannot be undone.",
                             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(Modifier.height(8.dp))
                         OutlinedButton(onClick = { showDeleteConfirm = true }, enabled = !busy,
                             modifier = Modifier.fillMaxWidth(),
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.error)) {
-                            Text("Hapus Instance", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                            IconLabel(MinimalIconKind.TRASH, "Delete Instance", tint = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -308,20 +312,20 @@ fun ManageInstanceCard(
     if (showDeleteConfirm) {
         AlertDialog(
             onDismissRequest = { if (!busy) showDeleteConfirm = false },
-            title = { Text("Hapus instance ini?") },
+            title = { Text("Delete this instance?") },
             text = {
                 Column {
                     Text(instance.name, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(4.dp))
-                    Text("Semua file instance akan dihapus permanen dari perangkat: " +
+                    Text("All instance files will be permanently deleted from the device: " +
                         "mods, saves/world, config, resourcepacks, shaderpacks, screenshots, modpacks, " +
-                        "loaderlibs, backups, exports, dan metadata instance." +
-                        (dataSize?.let { " Ukuran saat ini ± " + formatBytes(it) + "." } ?: ""),
+                        "loaderlibs, backups, exports, and instance metadata." +
+                        (dataSize?.let { " Current size ± " + formatBytes(it) + "." } ?: ""),
                         style = MaterialTheme.typography.bodySmall)
                     Spacer(Modifier.height(8.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = doBackup, onCheckedChange = { doBackup = it }, enabled = !busy)
-                        Text("Backup dulu (.zip di instances/_backups)", style = MaterialTheme.typography.bodySmall)
+                        Text("Back up first (.zip in instances/_backups)", style = MaterialTheme.typography.bodySmall)
                     }
                     val others = deleteOthers
                     when {
@@ -329,20 +333,20 @@ fun ManageInstanceCard(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
                                 Spacer(Modifier.width(6.dp))
-                                Text("Memeriksa file Minecraft bersama…", style = MaterialTheme.typography.labelSmall)
+                                Text("Checking shared Minecraft files…", style = MaterialTheme.typography.labelSmall)
                             }
                         }
                         others.isNotEmpty() -> {
-                            Text("File Minecraft bersama untuk versi " + instance.minecraftVersion +
-                                " (client.jar, assets, libraries) tetap disimpan karena masih dipakai instance lain: " +
+                            Text("Shared Minecraft files for version " + instance.minecraftVersion +
+                                " (client.jar, assets, libraries) are kept because other instances still use them: " +
                                 others.joinToString(", ") + ".",
                                 style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         else -> {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Checkbox(checked = includeShared, onCheckedChange = { includeShared = it }, enabled = !busy)
-                                Text("Hapus juga file Minecraft versi " + instance.minecraftVersion +
-                                    (if (includeGlobalFiles) " + assets/libraries (tidak ada instance lain)" else "") +
+                                Text("Also delete Minecraft files for version " + instance.minecraftVersion +
+                                    (if (includeGlobalFiles) " + assets/libraries (no other instances)" else "") +
                                     (if (sharedSize > 0) " (± " + formatBytes(sharedSize) + ")" else ""),
                                     style = MaterialTheme.typography.bodySmall)
                             }
@@ -380,14 +384,14 @@ fun ManageInstanceCard(
                         }.onFailure { e ->
                             busy = false
                             showDeleteConfirm = false
-                            message = "Gagal menghapus: " + (e.message ?: "kesalahan tidak diketahui")
+                            message = "Failed to delete: " + (e.message ?: "unknown error")
                             messageError = true
                             onChanged()
                         }
                     }
-                }) { Text("Hapus Permanen", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold) }
+                }) { Text("Delete Permanently", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold) }
             },
-            dismissButton = { TextButton(onClick = { showDeleteConfirm = false }, enabled = !busy) { Text("Batal") } },
+            dismissButton = { TextButton(onClick = { showDeleteConfirm = false }, enabled = !busy) { Text("Cancel") } },
         )
     }
 }

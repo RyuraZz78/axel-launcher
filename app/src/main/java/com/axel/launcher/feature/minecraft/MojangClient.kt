@@ -107,8 +107,8 @@ class MojangClient(
     private fun get(url: String): String {
         val req = Request.Builder().url(url).header("User-Agent", userAgent).get().build()
         http.newCall(req).execute().use { resp ->
-            check(resp.isSuccessful) { "Mojang HTTP ${resp.code} untuk $url" }
-            return resp.body?.string() ?: error("Body kosong dari Mojang: $url")
+            check(resp.isSuccessful) { "Mojang HTTP ${resp.code} for $url" }
+            return resp.body?.string() ?: error("Empty body from Mojang: $url")
         }
     }
 
@@ -121,7 +121,7 @@ class MojangClient(
 
     /** Detail satu versi: URL client.jar resmi + SHA-1 + ukuran. */
     suspend fun fetchVersionDetail(entry: MojangVersionEntry): MojangVersionDetail = withContext(io) {
-        check(entry.url.isNotBlank()) { "URL versi ${entry.id} kosong dari manifest Mojang" }
+        check(entry.url.isNotBlank()) { "Empty version URL for ${entry.id} in Mojang manifest" }
         json.decodeFromString<MojangVersionDetail>(get(entry.url))
     }
 
@@ -136,8 +136,8 @@ class MojangClient(
         onProgress: (Float) -> Unit = {},
     ): MinecraftClientFile = withContext(io) {
         val detail = fetchVersionDetail(entry)
-        val client = detail.downloads?.client ?: error("Versi ${entry.id} tidak punya downloads.client dari Mojang")
-        check(client.url.isNotBlank()) { "URL client.jar ${entry.id} kosong" }
+        val client = detail.downloads?.client ?: error("Version ${entry.id} has no downloads.client from Mojang")
+        check(client.url.isNotBlank()) { "Empty client.jar URL for ${entry.id}" }
 
         val versionDir = File(destDir, entry.id).apply { mkdirs() }
         val jar = File(versionDir, "${entry.id}.jar")
@@ -159,9 +159,9 @@ class MojangClient(
                     val start = when {
                         resp.isSuccessful && resp.code == 206 -> offset
                         resp.isSuccessful -> { part.delete(); 0L }
-                        else -> error("Unduh client.jar HTTP " + resp.code)
+                        else -> error("client.jar download HTTP " + resp.code)
                     }
-                    val body = resp.body ?: error("Body client.jar kosong")
+                    val body = resp.body ?: error("Empty client.jar body")
                     val total = body.contentLength().takeIf { it > 0 }?.let { it + start } ?: client.size
                     BufferedInputStream(body.byteStream(), 64 * 1024).use { input ->
                         FileOutputStream(part, start > 0).use { out ->
@@ -186,11 +186,11 @@ class MojangClient(
                     val actual = sha1Hex(part)
                     if (!actual.equals(client.sha1, ignoreCase = true)) {
                         part.delete()
-                        error("SHA-1 client.jar tidak cocok untuk ${entry.id} (unduhan rusak?)")
+                        error("client.jar SHA-1 mismatch for ${entry.id} (corrupt download?)")
                     }
                 }
                 if (jar.exists()) jar.delete()
-                check(part.renameTo(jar)) { "Gagal memasang ${entry.id}.jar" }
+                check(part.renameTo(jar)) { "Failed to install ${entry.id}.jar" }
                 lastErr = null
                 break
             } catch (ce: CancellationException) {
@@ -223,7 +223,7 @@ class MojangClient(
                                onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }): Int =
         withContext(io) {
             val ref = detail.assetIndex ?: return@withContext 0
-            check(ref.url.isNotBlank()) { "Asset index ${detail.id} tidak punya URL dari Mojang" }
+            check(ref.url.isNotBlank()) { "Asset index ${detail.id} has no URL from Mojang" }
             val indexDir = File(assetsDir, "indexes").apply { mkdirs() }
             val indexFile = File(indexDir, "${ref.id}.json")
             // Index asset: pakai file lokal bila sudah ada, kalau tidak ambil sekali dari URL
@@ -354,9 +354,9 @@ class MojangClient(
                     val start = when {
                         resp.isSuccessful && resp.code == 206 -> offset
                         resp.isSuccessful -> { part.delete(); 0L }
-                        else -> error("HTTP " + resp.code + " untuk " + url)
+                        else -> error("HTTP " + resp.code + " for " + url)
                     }
-                    val body = resp.body ?: error("Body kosong: " + url)
+                    val body = resp.body ?: error("Empty body: " + url)
                     BufferedInputStream(body.byteStream(), 64 * 1024).use { input ->
                         FileOutputStream(part, start > 0).use { out ->
                             val buf = ByteArray(64 * 1024)
@@ -373,11 +373,11 @@ class MojangClient(
                     val actual = sha1Hex(part)
                     if (!actual.equals(expectedSha1, ignoreCase = true)) {
                         part.delete()
-                        error("SHA-1 tidak cocok: " + url)
+                        error("SHA-1 mismatch: " + url)
                     }
                 }
                 if (dest.exists()) dest.delete()
-                check(part.renameTo(dest)) { "Gagal memasang " + dest }
+                check(part.renameTo(dest)) { "Failed to install " + dest }
                 return
             } catch (ce: CancellationException) {
                 throw ce
@@ -387,7 +387,7 @@ class MojangClient(
                 delay(500L * attempt)
             }
         }
-        throw lastErr ?: error("Gagal mengunduh " + url)
+        throw lastErr ?: error("Failed to download " + url)
     }
 
     /** Jalankan [block] untuk indeks 0..total-1 memakai [workers] thread paralel. */

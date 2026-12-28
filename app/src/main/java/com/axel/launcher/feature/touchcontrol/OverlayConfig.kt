@@ -8,7 +8,7 @@ import kotlinx.serialization.Serializable
 /** Fitur overlay yang bisa ditampilkan/disembunyikan per tema & profil. */
 @Serializable
 enum class OverlayFeature {
-    JOYSTICK, DPAD, JUMP, SNEAK, SPRINT, ATTACK, INTERACT, FLY, HOTBAR, CAMERA_GESTURE, INVENTORY,
+    JOYSTICK, DPAD, JUMP, SNEAK, SPRINT, ATTACK, INTERACT, CAMERA_GESTURE, INVENTORY,
     // Tombol tambahan yang bisa ditambahkan pengguna lewat menu Setting > Kontrol.
     CHAT, DROP, PERSPECTIVE, PAUSE;
 
@@ -16,10 +16,11 @@ enum class OverlayFeature {
         /** Tombol tambahan (awalnya belum tampil sampai pengguna menambahkannya). */
         val extraButtons: Set<OverlayFeature> = setOf(CHAT, DROP, PERSPECTIVE, PAUSE)
         /**
-         * Fitur yang tampil secara default: tata letak gaya Bedrock seperti gambar
-         * referensi — joystick besar di kiri, Sprint/Attack di tengah-kanan,
-         * Jump/Sneak/Interact di kanan, Hotbar 1–9 di bawah. D-Pad & gesture
-         * kamera tetap tersedia lewat menu Kontrol tetapi tidak tampil default.
+         * Fitur yang tampil secara default: tata letak gaya Bedrock — joystick
+         * besar di kiri, Sprint/Attack di tengah-kanan, Jump/Sneak/Interact di
+         * kanan. Hotbar Minecraft bisa diketuk langsung di bawah layar (tanpa
+         * tombol overlay). D-Pad & gesture kamera tersedia lewat menu Kontrol
+         * tetapi tidak tampil default.
          */
         val defaultVisible: Set<OverlayFeature> =
             entries.toSet() - CAMERA_GESTURE - DPAD - extraButtons
@@ -70,10 +71,8 @@ data class OverlayTheme(
             ControlButtonLayout(OverlayFeature.JUMP, 0.84f, -0.78f, 72f),
             ControlButtonLayout(OverlayFeature.SNEAK, 0.84f, -0.10f, 72f),
             ControlButtonLayout(OverlayFeature.INTERACT, 0.84f, 0.62f, 72f),
-            // Fitur lama yang tetap tersedia.
-            ControlButtonLayout(OverlayFeature.FLY, 0.20f, -0.82f, 56f),
+            // Fitur lain yang tetap tersedia.
             ControlButtonLayout(OverlayFeature.INVENTORY, -0.68f, -0.70f, 60f),
-            ControlButtonLayout(OverlayFeature.HOTBAR, 0f, 0.42f, 52f),
             ControlButtonLayout(OverlayFeature.DPAD, -0.68f, 0.16f, 140f),
             ControlButtonLayout(OverlayFeature.CAMERA_GESTURE, 0f, 0f, 48f, 0.6f),
             ControlButtonLayout(OverlayFeature.CHAT, -0.35f, -0.85f, 52f),

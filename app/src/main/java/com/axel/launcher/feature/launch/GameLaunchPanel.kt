@@ -22,6 +22,9 @@ import com.axel.launcher.feature.settings.GameSettings
 import com.axel.launcher.feature.settings.LaunchSettings
 import com.axel.launcher.feature.touchcontrol.OverlayFeature
 import com.axel.launcher.feature.touchcontrol.OverlayTheme
+import com.axel.launcher.feature.ui.IconLabel
+import com.axel.launcher.feature.ui.MinimalIcon
+import com.axel.launcher.feature.ui.MinimalIconKind
 import kotlinx.coroutines.launch
 import kotlinx.serialization.decodeFromString
 import java.io.File
@@ -104,12 +107,12 @@ fun GameLaunchPanel(
                 runCatching { installer.importPojavApk(context, uri) }
                     .onSuccess { res ->
                         importing = false
-                        message = "Bridge Pojav terpasang dari APK (${res.abi}): ${res.soFiles.size} file .so" +
+                        message = "Pojav bridge installed from APK (${res.abi}): ${res.soFiles.size} .so files" +
                             (if (res.jarExtracted) " + lwjgl-glfw-classes.jar" else "") +
-                            ". Periksa status di atas — bridge harus ✓."
+                            ". Check the status above — the bridge must show a check mark."
                         refresh()
                     }
-                    .onFailure { e -> importing = false; message = "Gagal mengimpor APK Pojav: ${e.message}" }
+                    .onFailure { e -> importing = false; message = "Failed to import Pojav APK: ${e.message}" }
             }
         }
     }
@@ -125,16 +128,16 @@ fun GameLaunchPanel(
                     .onSuccess { libs ->
                         importing = false
                         message = if (libs.isEmpty()) {
-                            "Zip LWJGL tidak berisi file .so / .jar yang bisa diekstrak."
+                            "The LWJGL zip contains no .so / .jar files to extract."
                         } else {
                             val so = libs.count { it.endsWith(".so") }
                             val jar = libs.count { it.endsWith(".jar", ignoreCase = true) }
-                            "LWJGL terpasang: $so file .so + $jar JAR — " +
+                            "LWJGL installed: $so .so files + $jar JARs — " +
                                 libs.joinToString(", ") { File(it).name }
                         }
                         refresh()
                     }
-                    .onFailure { e -> importing = false; message = "Gagal mengimpor LWJGL: ${e.message}" }
+                    .onFailure { e -> importing = false; message = "Failed to import LWJGL: ${e.message}" }
             }
         }
     }
@@ -149,10 +152,10 @@ fun GameLaunchPanel(
                 runCatching { installer.importJreTarXz(context, uri) }
                     .onSuccess { n ->
                         importing = false
-                        message = "JRE terpasang ($n file). Periksa status di atas: libjvm.so harus ✓."
+                        message = "JRE installed ($n files). Check the status above: libjvm.so must show a check mark."
                         refresh()
                     }
-                    .onFailure { e -> importing = false; message = "Gagal mengimpor JRE: ${e.message}" }
+                    .onFailure { e -> importing = false; message = "Failed to import JRE: ${e.message}" }
             }
         }
     }
@@ -163,7 +166,7 @@ fun GameLaunchPanel(
      * tanpa pemilihan file manual. Dipanggil sekali per instance.
      */
     fun autoPrepareRuntime(openWhenReady: Boolean = true, repairMojang: Boolean = false) {
-        val inst = installer ?: run { message = "Installer runtime tidak tersedia."; return }
+        val inst = installer ?: run { message = "Runtime installer is not available."; return }
         if (autoPreparing || autoPrepareTried) return
         autoPrepareTried = true
         autoPreparing = true
@@ -181,17 +184,17 @@ fun GameLaunchPanel(
                 // JVM sudah pernah dibuat di proses ini: jangan pasang/unduh apa pun,
                 // dan jangan buka game (pasti gagal) — arahkan ke force stop.
                 if (stPre.jvmUsed) {
-                    message = "JVM Minecraft sudah pernah dijalankan di proses ini. " +
-                        "Tutup paksa aplikasi Axel (force stop) lalu buka lagi untuk bermain kembali."
+                    message = "The Minecraft JVM has already run in this process. " +
+                        "Force stop the Axel app, then reopen it to play again."
                     if (openWhenReady) { consumedAutoPlay = true; onAutoPlayConsumed() }
                     return@launch
                 }
                 if (repairMojang && instData != null && mojangClient != null && !stPre.mojangFilesComplete) {
-                    message = "Melengkapi file Minecraft resmi yang belum lengkap…"
+                    message = "Completing missing official Minecraft files…"
                     runCatching { ensureMojangFiles(instData, mojangClient, mojangRoot) }
                         .onFailure { e ->
-                            mojangError = "Gagal melengkapi file Mojang: " + (e.message ?: "error") +
-                                ". Periksa internet lalu coba lagi."
+                            mojangError = "Failed to complete Mojang files: " + (e.message ?: "error") +
+                                ". Check your internet connection and try again."
                             message = mojangError
                         }
                     stPre = runtimeManager.status(mcVer)
@@ -199,8 +202,8 @@ fun GameLaunchPanel(
                 }
                 // 1) Runtime bawaan dari assets/ dulu (offline, tanpa unduh).
                 runCatching { inst.installBundledRuntime(context) }
-                    .onSuccess { n -> if (n > 0) message = "Runtime bawaan terpasang (" + n + " file). Memeriksa status…" }
-                    .onFailure { e -> message = "Runtime bawaan belum bisa dipasang: " + (e.message ?: "error") + ". Melanjutkan unduhan otomatis." }
+                    .onSuccess { n -> if (n > 0) message = "Bundled runtime installed (" + n + " files). Checking status…" }
+                    .onFailure { e -> message = "Bundled runtime could not be installed: " + (e.message ?: "error") + ". Continuing with automatic download." }
                 var stB = runtimeManager.status(mcVer)
                 status = stB
                 if (stB.playable) {
@@ -210,26 +213,26 @@ fun GameLaunchPanel(
                 // 2) JRE17 bila belum ada JVM sama sekali.
                 val st0 = status
                 if (st0 != null && !st0.androidJvmPresent) {
-                    message = "Menyiapkan permainan… mengunduh JRE17 Pojav."
+                    message = "Preparing to play… downloading Pojav JRE17."
                     runCatching { inst.downloadAndInstallJre { p -> jreProgress = p } }
-                        .onFailure { e -> message = "Gagal mengunduh JRE17 Pojav: " + (e.message ?: "error") + ". Coba lagi dengan tombol di bawah." }
+                        .onFailure { e -> message = "Failed to download Pojav JRE17: " + (e.message ?: "error") + ". Try again with the button below." }
                     jreProgress = null
                 }
                 val st1 = runtimeManager.status(instance?.minecraftVersion ?: "")
                 status = st1
                 if (!st1.lwjglBridgePresent) {
-                    message = "Menyiapkan permainan… mengunduh bridge Pojav dari GitHub resmi."
+                    message = "Preparing to play… downloading the Pojav bridge from official GitHub."
                     runCatching { inst.downloadAndInstallPojavBridge { p -> bridgeProgress = p } }
-                        .onFailure { e -> message = "Gagal mengunduh bridge Pojav: " + (e.message ?: "error") + ". Coba lagi dengan tombol di bawah." }
+                        .onFailure { e -> message = "Failed to download the Pojav bridge: " + (e.message ?: "error") + ". Try again with the button below." }
                     bridgeProgress = null
                 }
                 val st2 = runtimeManager.status(instance?.minecraftVersion ?: "")
                 status = st2
                 message = when {
-                    st2.playable -> "Semua siap — membuka game…"
-                    mojangError != null -> (mojangError ?: "") + " Masih kurang: " + st2.missing().joinToString(", ")
-                    st2.androidJvmPresent && st2.lwjglBridgePresent -> "Runtime terpasang, tetapi JNI belum termuat: " + st2.missing().joinToString(", ")
-                    else -> "Masih kurang: " + st2.missing().joinToString(", ")
+                    st2.playable -> "All set — opening the game…"
+                    mojangError != null -> (mojangError ?: "") + " Still missing: " + st2.missing().joinToString(", ")
+                    st2.androidJvmPresent && st2.lwjglBridgePresent -> "Runtime installed, but JNI is not loaded: " + st2.missing().joinToString(", ")
+                    else -> "Still missing: " + st2.missing().joinToString(", ")
                 }
                 if (st2.playable && openWhenReady) { showGame = true; consumedAutoPlay = true; onAutoPlayConsumed() }
             } finally {
@@ -239,20 +242,20 @@ fun GameLaunchPanel(
         }
     }
     fun downloadJre() {
-        val inst = installer ?: run { message = "Installer runtime tidak tersedia."; return }
+        val inst = installer ?: run { message = "Runtime installer is not available."; return }
         importing = true
         jreProgress = 0f
         scope.launch {
             runCatching { inst.downloadAndInstallJre { p -> jreProgress = p } }
                 .onSuccess { n ->
                     importing = false; jreProgress = null
-                    message = "JRE17 Pojav terpasang ($n file dari ${inst.jreFileName()})."
+                    message = "Pojav JRE17 installed ($n files from ${inst.jreFileName()})."
                     refresh()
                 }
                 .onFailure { e ->
                     importing = false; jreProgress = null
-                    message = "Gagal mengunduh JRE Pojav: ${e.message}. " +
-                        "Coba lagi, atau unduh manual .tar.xz-nya lalu pakai “Impor JRE (.tar.xz)”."
+                    message = "Failed to download Pojav JRE: ${e.message}. " +
+                        "Try again, or download the .tar.xz manually and use “Import JRE (.tar.xz)”."
                 }
         }
     }
@@ -275,7 +278,7 @@ fun GameLaunchPanel(
         } else {
             val err = result.exceptionOrNull()
             if (err !is kotlinx.coroutines.CancellationException) {
-                message = "Gagal memperbarui sesi akun Microsoft: ${err?.message ?: "coba lagi"}"
+                message = "Failed to refresh Microsoft account session: ${err?.message ?: "try again"}"
                 showGame = false
             }
         }
@@ -371,16 +374,18 @@ fun GameLaunchPanel(
     ) {
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("▶ Mainkan Minecraft Java", style = MaterialTheme.typography.titleMedium,
+                MinimalIcon(MinimalIconKind.PLAY, Modifier.size(20.dp), MaterialTheme.colorScheme.onSurface)
+                Spacer(Modifier.width(8.dp))
+                Text("Play Minecraft Java", style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 if (onBack != null) {
-                    OutlinedButton(onClick = onBack) { Text("← Kembali") }
+                    OutlinedButton(onClick = onBack) { IconLabel(MinimalIconKind.BACK, "Back", tint = MaterialTheme.colorScheme.onSurface) }
                 }
             }
             Spacer(Modifier.height(6.dp))
 
             if (instance == null) {
-                Text("Buat atau pilih instance dulu (tab Instance), lalu status runtime-nya muncul di sini.")
+                Text("Create or select an instance first (Instance tab), then its runtime status appears here.")
             } else {
                 Text("Instance: ${instance.name} · MC ${instance.minecraftVersion} · ${instance.loader} · ${instance.allocatedRamMb} MB")
                 Spacer(Modifier.height(8.dp))
@@ -389,54 +394,54 @@ fun GameLaunchPanel(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Memperbarui sesi akun Microsoft…")
+                        Text("Refreshing Microsoft account session…")
                     }
                 } else if (checking || st == null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Memeriksa file resmi & runtime…")
+                        Text("Checking official files & runtime…")
                     }
                 } else {
-                    StatusLine("client.jar resmi", st.clientJarOk)
-                    StatusLine("version.json resmi", st.versionJsonOk)
-                    StatusLine("assets Mojang", st.assetsOk)
-                    StatusLine("libraries Mojang", st.librariesOk)
-                    StatusLine("natives linux", st.nativesOk)
+                    StatusLine("official client.jar", st.clientJarOk)
+                    StatusLine("official version.json", st.versionJsonOk)
+                    StatusLine("Mojang assets", st.assetsOk)
+                    StatusLine("Mojang libraries", st.librariesOk)
+                    StatusLine("linux natives", st.nativesOk)
                     StatusLine("OpenJDK Android (JVM)", st.androidJvmPresent)
-                    StatusLine("Bridge Pojav (libpojavexec + LWJGL + GL4ES)", st.lwjglBridgePresent)
+                    StatusLine("Pojav bridge (libpojavexec + LWJGL + GL4ES)", st.lwjglBridgePresent)
                     Spacer(Modifier.height(8.dp))
-                    StatusLine("Library jembatan JNI (libaxelbridge)", st.bridgeLibraryLoaded)
+                    StatusLine("JNI bridge library (libaxelbridge)", st.bridgeLibraryLoaded)
                     when {
                         st.jvmUsed -> {
                             Text(
-                                "Sesi JVM Minecraft di proses ini sudah terpakai (pernah dibuat sebelumnya). " +
-                                    "JVM tidak bisa dibuat dua kali dalam satu proses aplikasi.",
+                                "The Minecraft JVM session in this process is already used (it was created earlier). " +
+                                    "A JVM cannot be created twice in one app process.",
                                 color = MaterialTheme.colorScheme.error,
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                "Tutup paksa aplikasi Axel (force stop) — mis. Setting Android → Aplikasi → Axel → " +
-                                    "Hentikan paksa, atau usap aplikasi dari daftar recent — lalu buka lagi untuk bermain kembali.",
+                                "Force stop the Axel app — e.g. Android Settings → Apps → Axel → " +
+                                    "Force stop, or swipe the app from recents — then reopen it to play again.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Spacer(Modifier.height(8.dp))
-                            OutlinedButton(onClick = { refresh() }) { Text("↻ Periksa ulang") }
+                            OutlinedButton(onClick = { refresh() }) { IconLabel(MinimalIconKind.REFRESH, "Check again", tint = MaterialTheme.colorScheme.onSurface) }
                         }
                         st.playable -> {
                             Text(
-                                "✓ Siap dimainkan (RAM ${instance.allocatedRamMb} MB)",
+                                "Ready to play (RAM ${instance.allocatedRamMb} MB)",
                                 color = MaterialTheme.colorScheme.primary,
                             )
                             Spacer(Modifier.height(8.dp))
-                            Button(onClick = { showGame = true }) { Text("▶ Mainkan") }
+                            Button(onClick = { showGame = true }) { IconLabel(MinimalIconKind.PLAY, "Play", tint = MaterialTheme.colorScheme.onPrimary) }
                         }
                         st.mojangFilesComplete -> {
                             Text(
-                                "✓ File Minecraft Java resmi SUDAH LENGKAP untuk ${st.versionId}. " +
-                                    "Yang masih kurang agar bisa dimainkan di Android:",
+                                "Official Minecraft Java files are complete for ${st.versionId}. " +
+                                    "Still missing to play on Android:",
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                             st.missing().forEach { m ->
@@ -449,7 +454,7 @@ fun GameLaunchPanel(
                                 if (bp >= 0f) LinearProgressIndicator(progress = { bp }, modifier = Modifier.fillMaxWidth())
                                 else LinearProgressIndicator(Modifier.fillMaxWidth())
                                 Text(
-                                    if (bp >= 0f) "Mengunduh bridge Pojav… ${(bp * 100).toInt()}%" else "Mengunduh bridge Pojav…",
+                                    if (bp >= 0f) "Downloading Pojav bridge… ${(bp * 100).toInt()}%" else "Downloading Pojav bridge…",
                                     style = MaterialTheme.typography.labelSmall,
                                 )
                                 Spacer(Modifier.height(8.dp))
@@ -459,7 +464,7 @@ fun GameLaunchPanel(
                                 if (p >= 0f) LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
                                 else LinearProgressIndicator(Modifier.fillMaxWidth())
                                 Text(
-                                    if (p >= 0f) "Mengunduh JRE Pojav… ${(p * 100).toInt()}%" else "Mengunduh JRE Pojav…",
+                                    if (p >= 0f) "Downloading Pojav JRE… ${(p * 100).toInt()}%" else "Downloading Pojav JRE…",
                                     style = MaterialTheme.typography.labelSmall,
                                 )
                                 Spacer(Modifier.height(8.dp))
@@ -468,17 +473,23 @@ fun GameLaunchPanel(
                                 onClick = { autoPrepareTried = false; autoPrepareRuntime(openWhenReady = true, repairMojang = true) },
                                 enabled = !importing && installer != null,
                                 modifier = Modifier.fillMaxWidth(),
-                            ) { Text(if (autoPreparing) "Menyiapkan permainan…" else "⚡ Pasang Otomatis & Mainkan") }
+                            ) {
+                                if (autoPreparing) Text("Preparing to play…")
+                                else IconLabel(MinimalIconKind.LIGHTNING, "Auto-Install & Play", tint = MaterialTheme.colorScheme.onPrimary)
+                            }
                             Spacer(Modifier.height(6.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Button(
                                     onClick = { downloadJre() },
                                     enabled = !importing && installer != null,
-                                ) { Text(if (importing) "Memproses…" else "⬇ Unduh JRE17 Pojav") }
+                                ) {
+                                    if (importing) Text("Processing…")
+                                    else IconLabel(MinimalIconKind.DOWNLOAD, "Download Pojav JRE17", tint = MaterialTheme.colorScheme.onPrimary)
+                                }
                                 OutlinedButton(
                                     onClick = { importJreLauncher.launch(arrayOf("application/x-xz", "application/octet-stream")) },
                                     enabled = !importing,
-                                ) { Text("Impor JRE (.tar.xz)") }
+                                ) { Text("Import JRE (.tar.xz)") }
                             }
                             Spacer(Modifier.height(6.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -493,17 +504,20 @@ fun GameLaunchPanel(
                                         )
                                     },
                                     enabled = !importing,
-                                ) { Text(if (importing) "Memproses…" else "📦 Impor APK Pojav") }
+                                ) {
+                                    if (importing) Text("Processing…")
+                                    else IconLabel(MinimalIconKind.PACKAGE, "Import Pojav APK", tint = MaterialTheme.colorScheme.onPrimary)
+                                }
                                 OutlinedButton(
                                     onClick = { importLwjglLauncher.launch(arrayOf("application/zip", "application/octet-stream")) },
                                     enabled = !importing,
-                                ) { Text("Impor LWJGL (.zip)") }
-                                OutlinedButton(onClick = { showGame = true }) { Text("Coba Layar Game") }
+                                ) { Text("Import LWJGL (.zip)") }
+                                OutlinedButton(onClick = { showGame = true }) { Text("Try Game Screen") }
                             }
                         }
                         else -> {
                             Text(
-                                "File Minecraft Java resmi untuk ${st.versionId} belum lengkap:",
+                                "Official Minecraft Java files for ${st.versionId} are incomplete:",
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                             st.missing().filterNot { it.contains("OpenJDK") || it.contains("bridge") }.forEach { m ->
@@ -511,16 +525,19 @@ fun GameLaunchPanel(
                                     color = MaterialTheme.colorScheme.error)
                             }
                             Spacer(Modifier.height(8.dp))
-                            Button(onClick = onGoDownload) { Text("⬇ Buat/Unduh via tab Instance (+)") }
+                            Button(onClick = onGoDownload) { IconLabel(MinimalIconKind.DOWNLOAD, "Create/Download via Instance tab (+)", tint = MaterialTheme.colorScheme.onPrimary) }
                             Spacer(Modifier.width(8.dp))
                             if (mojangClient != null) {
                                 Button(
                                     onClick = { autoPrepareTried = false; autoPrepareRuntime(openWhenReady = false, repairMojang = true) },
                                     enabled = !importing && !autoPreparing,
-                                ) { Text(if (importing) "Memperbaiki…" else "🔧 Perbaiki file otomatis") }
+                                ) {
+                                    if (importing) Text("Repairing…")
+                                    else IconLabel(MinimalIconKind.WRENCH, "Auto-Repair Files", tint = MaterialTheme.colorScheme.onPrimary)
+                                }
                                 Spacer(Modifier.width(8.dp))
                             }
-                            OutlinedButton(onClick = { refresh() }) { Text("↻ Periksa ulang") }
+                            OutlinedButton(onClick = { refresh() }) { IconLabel(MinimalIconKind.REFRESH, "Check again", tint = MaterialTheme.colorScheme.onSurface) }
                         }
                     }
                 }
@@ -563,8 +580,11 @@ private fun dummyMemory(): MemoryGuard.DeviceMemory =
 @Composable
 private fun StatusLine(label: String, ok: Boolean) {
     Row(Modifier.fillMaxWidth().padding(vertical = 1.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(if (ok) "✓" else "✗", color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-            fontWeight = FontWeight.Bold)
+        MinimalIcon(
+            if (ok) MinimalIconKind.CHECK else MinimalIconKind.CLOSE,
+            Modifier.size(14.dp),
+            if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+        )
         Spacer(Modifier.width(6.dp))
         Text(label, style = MaterialTheme.typography.bodySmall)
     }
@@ -582,7 +602,7 @@ private suspend fun ensureMojangFiles(
     minecraftRoot: File,
 ) {
     val entry = mojang.fetchManifest().versions.firstOrNull { it.id == inst.minecraftVersion }
-        ?: error("Versi " + inst.minecraftVersion + " tidak ada di manifest resmi Mojang")
+        ?: error("Version " + inst.minecraftVersion + " is not in the official Mojang manifest")
     val versionDir = File(minecraftRoot, inst.minecraftVersion)
     val clientJar = File(versionDir, inst.minecraftVersion + ".jar")
     val versionJson = File(versionDir, inst.minecraftVersion + ".json")

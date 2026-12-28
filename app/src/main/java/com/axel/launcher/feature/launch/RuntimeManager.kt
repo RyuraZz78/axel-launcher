@@ -313,6 +313,10 @@ class RuntimeManager(
                     warnings += "Forge/NeoForge installer processors are not run on Android — " +
                         "this instance may fail at startup. Use Fabric or Quilt for modded play."
                 }
+                if (loaderProfile.loader.equals("optifine", true)) {
+                    warnings += "OptiFine is installed via its official tweaker — shaders and performance features " +
+                        "may not work on Pojav/GL4ES."
+                }
             } else {
                 warnings += "Loader profile (" + loaderProfile.loader + " for MC " + loaderProfile.minecraftVersion +
                     ") does not match the running version " + versionId + " — loader ignored."

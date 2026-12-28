@@ -21,9 +21,13 @@ object ControlPrefs {
     private const val KEY_CUSTOM_BUTTONS = "customButtonsJson"
     private const val KEY_MUSIC_X = "musicPillX"
     private const val KEY_MUSIC_Y = "musicPillY"
-    /** Versi 3: kontrol FLY & HOTBAR overlay dihapus; hotbar diketuk langsung di layar. */
-    private const val LAYOUT_VERSION = 3
-    private const val FEATURES_VERSION = 3
+    /**
+     * Versi 4: kontrol default baru (ESC, F3, F5, Command, joystick, klik
+     * kiri/kanan, lompat, jongkok, inventori); tata letak & fitur lama direset
+     * sekali agar pengguna lama juga mendapat kontrol default baru.
+     */
+    private const val LAYOUT_VERSION = 4
+    private const val FEATURES_VERSION = 4
     private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
 
     fun prefs(context: Context) =
@@ -33,7 +37,7 @@ object ControlPrefs {
         val p = prefs(context)
         val id = p.getString(KEY_THEME_ID, "minimal") ?: "minimal"
         val base = OverlayTheme.byId(id)
-        // Tata letak lama (versi < 2) direset ke tata letak default baru.
+        // Tata letak dari versi lama (sebelum v4) direset ke tata letak default baru.
         if (p.getInt(KEY_LAYOUT_VERSION, 1) < LAYOUT_VERSION) {
             p.edit()
                 .putString(KEY_LAYOUTS, json.encodeToString(base.layouts))
@@ -61,17 +65,18 @@ object ControlPrefs {
 
     fun loadFeatures(context: Context): Set<OverlayFeature> {
         val p = prefs(context)
-        val saved = p.getStringSet(KEY_FEATURES, null) ?: return OverlayFeature.defaultVisible
-        val features = OverlayFeature.entries.filter { it.name in saved }.toSet()
         if (p.getInt(KEY_FEATURES_VERSION, 1) < FEATURES_VERSION) {
-            // Migrasi v3: FLY & HOTBAR overlay dihapus; fitur lain yang dipilih pengguna dipertahankan.
+            // Migrasi v4: pakai set kontrol default baru (ESC, F3, F5, Command,
+            // joystick, klik kiri/kanan, lompat, jongkok, inventori).
+            val defaults = OverlayFeature.defaultVisible
             p.edit()
-                .putStringSet(KEY_FEATURES, features.map { it.name }.toSet())
+                .putStringSet(KEY_FEATURES, defaults.map { it.name }.toSet())
                 .putInt(KEY_FEATURES_VERSION, FEATURES_VERSION)
                 .apply()
-            return features
+            return defaults
         }
-        return features
+        val saved = p.getStringSet(KEY_FEATURES, null) ?: return OverlayFeature.defaultVisible
+        return OverlayFeature.entries.filter { it.name in saved }.toSet()
     }
 
     fun saveFeatures(context: Context, features: Set<OverlayFeature>) {

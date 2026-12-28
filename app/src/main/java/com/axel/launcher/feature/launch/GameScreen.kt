@@ -147,6 +147,25 @@ private fun GameScreenBody(
     val winW = env["AXEL_WINDOW_WIDTH"]?.toIntOrNull()?.coerceIn(320, 3840) ?: 1280
     val winH = env["AXEL_WINDOW_HEIGHT"]?.toIntOrNull()?.coerceIn(240, 2160) ?: 720
 
+    // Kursor GLFW bersama untuk semua sumber gerak kamera (area layar kosong
+    // maupun jari yang sedang menahan tombol kontrol) agar tidak saling lompat.
+    var screenHeightPx by remember { mutableFloatStateOf(0f) }
+    var cursorX by remember { mutableFloatStateOf(0f) }
+    var cursorY by remember { mutableFloatStateOf(0f) }
+    val rotateCamera: (Float, Float) -> Unit = { dx, dy ->
+        if (dx != 0f || dy != 0f) {
+            val sensitivity = 1.4f * (1080f / screenHeightPx.coerceAtLeast(1f))
+            cursorX += dx * sensitivity
+            cursorY += dy * sensitivity
+            NativeBridge.sendInput(
+                NativeBridge.InputEvent.TOUCH_MOVE,
+                cursorX / winW.toFloat(),
+                cursorY / winH.toFloat(),
+                0f,
+            )
+        }
+    }
+
     DisposableEffect(surfaceRef) {
         val surf = surfaceRef
         if (surf != null && surf.isValid && !started) {
@@ -209,43 +228,31 @@ private fun GameScreenBody(
                 }
             },
             modifier = Modifier.fillMaxSize()
+                .onSizeChanged { screenHeightPx = it.height.toFloat() }
                 // Area kamera: delta jari relatif menggerakkan kursor GLFW
                 // (kamera berputar). Ketuk atau tahan layar TIDAK mengklik —
                 // klik kiri/kanan hanya lewat tombol kontrol (Attack/Interact).
+                // Jari lain yang menahan tombol kontrol tidak mengganggu drag ini.
                 .pointerInput(winW, winH) {
-                    var cursorX = 0f
-                    var cursorY = 0f
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
-                        val sensitivity = 1.4f * (1080f / size.height.coerceAtLeast(1).toFloat())
                         var trackedId = down.id
                         var lastPos = down.position
-                        var pointerCount = 1
                         while (true) {
                             val event = awaitPointerEvent()
-                            if (event.changes.size != pointerCount) {
-                                // Jumlah jari berubah: mulai lacak ulang di
-                                // pointer baru tanpa delta lompatan.
-                                pointerCount = event.changes.size
+                            val change = event.changes.firstOrNull { it.id == trackedId }
+                            if (change == null || !change.pressed) {
+                                // Jari yang dilacak terangkat: lanjutkan dengan
+                                // jari lain yang masih menekan area kamera tanpa
+                                // delta lompatan.
                                 val next = event.changes.firstOrNull { it.pressed } ?: break
                                 trackedId = next.id
                                 lastPos = next.position
                                 continue
                             }
-                            val change = event.changes.firstOrNull { it.id == trackedId }
-                            if (change == null || !change.pressed) break
                             val delta = change.position - lastPos
                             lastPos = change.position
-                            if (delta.x != 0f || delta.y != 0f) {
-                                cursorX += delta.x * sensitivity
-                                cursorY += delta.y * sensitivity
-                                NativeBridge.sendInput(
-                                    NativeBridge.InputEvent.TOUCH_MOVE,
-                                    cursorX / winW.toFloat(),
-                                    cursorY / winH.toFloat(),
-                                    0f,
-                                )
-                            }
+                            rotateCamera(delta.x, delta.y)
                         }
                     }
                 },
@@ -297,6 +304,8 @@ private fun GameScreenBody(
                             OverlayFeature.DROP -> 81        // Q
                             OverlayFeature.PAUSE -> 256      // Esc
                             OverlayFeature.PERSPECTIVE -> 294 // F5
+                            OverlayFeature.DEBUG -> 292      // F3
+                            OverlayFeature.COMMAND -> 47     // Slash (/)
                             else -> null
                         }
                         if (code != null) {
@@ -318,6 +327,7 @@ private fun GameScreenBody(
                 }
             },
             onJoystick = { dx, dy -> updateMoveKeys(dx, dy) },
+            onCameraDrag = rotateCamera,
             onHotbarSlot = { slot ->
                 // Slot 1..9 = keycode GLFW 49..57 (tekan lalu lepas).
                 val code = 48 + slot.coerceIn(1, 9)

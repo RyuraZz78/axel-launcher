@@ -72,6 +72,7 @@ private fun modrinthLoader(loader: LoaderType): String? = when (loader) {
     LoaderType.QUILT -> "quilt"
     LoaderType.FORGE -> "forge"
     LoaderType.NEOFORGE -> "neoforge"
+    LoaderType.OPTIFINE -> null
     LoaderType.VANILLA -> null
 }
 
@@ -104,8 +105,9 @@ fun ModBrowserPanel(
     // yang pertama agar pesan "Vanilla tidak bisa mod" tetap terlihat jujur.
     LaunchedEffect(instances) {
         if (selectedId == null || instances.none { it.id == selectedId }) {
-            selectedId = instances.firstOrNull { it.loader != LoaderType.VANILLA }?.id
-                ?: instances.firstOrNull()?.id
+            selectedId = instances.firstOrNull {
+                it.loader != LoaderType.VANILLA && it.loader != LoaderType.OPTIFINE
+            }?.id ?: instances.firstOrNull()?.id
         }
     }
     val selected = instances.firstOrNull { it.id == selectedId }
@@ -310,7 +312,7 @@ fun ModBrowserPanel(
                                 onDismissRequest = { showInstanceMenu = false },
                             ) {
                                 instances.forEach { inst ->
-                                    val compatible = inst.loader != LoaderType.VANILLA
+                                    val compatible = inst.loader != LoaderType.VANILLA && inst.loader != LoaderType.OPTIFINE
                                     DropdownMenuItem(
                                         text = {
                                             Column {
@@ -320,7 +322,11 @@ fun ModBrowserPanel(
                                                 )
                                                 Text(
                                                     "MC ${inst.minecraftVersion} · ${inst.loaderLabel()} · ${inst.modCount} mod" +
-                                                        if (!compatible) " · Vanilla cannot load mods" else "",
+                                                        when {
+                                                            inst.loader == LoaderType.OPTIFINE -> " · OptiFine is not a mod loader"
+                                                            !compatible -> " · Vanilla cannot load mods"
+                                                            else -> ""
+                                                        },
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 )
@@ -344,8 +350,12 @@ fun ModBrowserPanel(
                         }
                         Spacer(Modifier.height(4.dp))
                         if (selected != null && loaderKey == null) {
-                            Text("${selected.name} uses the Vanilla loader — mods cannot be loaded. " +
-                                "Create or select a Fabric, Quilt, Forge, or NeoForge instance.",
+                            val reason = if (selected.loader == LoaderType.OPTIFINE) {
+                                "OptiFine is not a mod loader — Modrinth mods cannot be loaded in ${selected.name}. "
+                            } else {
+                                "${selected.name} uses the Vanilla loader — mods cannot be loaded. "
+                            }
+                            Text(reason + "Create or select a Fabric, Quilt, Forge, or NeoForge instance.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.error)
                         } else if (selected != null) {

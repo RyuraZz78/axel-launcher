@@ -2,7 +2,7 @@ package com.axel.launcher.feature.instance
 
 import kotlinx.serialization.Serializable
 
-enum class LoaderType { VANILLA, FABRIC, FORGE, NEOFORGE, QUILT }
+enum class LoaderType { VANILLA, FABRIC, FORGE, NEOFORGE, QUILT, OPTIFINE }
 
 /** Status pemasangan sebuah instance — ditampilkan apa adanya di dashboard. */
 enum class InstanceStatus { BELUM_DIUNDUH, MENGUNDUH, TERPASANG, RUSAK, PERLU_PERBAIKAN }
@@ -39,9 +39,12 @@ data class Instance(
 ) {
     val isMissingPlayData get() = lastPlayedAtEpochMs == null
     /** Label loader untuk UI: "Vanilla" / "Fabric 0.16.9". */
-    fun loaderLabel(): String =
-        if (loader == LoaderType.VANILLA) "Vanilla" else loader.name.lowercase().replaceFirstChar { it.titlecase() } +
+    fun loaderLabel(): String = when (loader) {
+        LoaderType.VANILLA -> "Vanilla"
+        LoaderType.OPTIFINE -> "OptiFine" + (loaderVersion?.let { " $it" } ?: "")
+        else -> loader.name.lowercase().replaceFirstChar { it.titlecase() } +
             (loaderVersion?.let { " $it" } ?: "")
+    }
 }
 
 @Serializable

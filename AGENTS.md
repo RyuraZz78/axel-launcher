@@ -11,7 +11,7 @@ versi, atau keputusan teknis penting.**
   Kotlin + Jetpack Compose. Gaya PojavLauncher, tanpa root, semua perubahan bisa
   dibalik (tidak mengubah file sistem).
 - **Target pengguna**: HP Android 10+ (minSdk 26, targetSdk 28, compileSdk 35).
-- **Versi saat ini**: `0.9.59` (versionCode 70) — lihat `app/build.gradle.kts`.
+- **Versi saat ini**: `0.9.60` (versionCode 71) — lihat `app/build.gradle.kts`.
 - **Penyimpanan**: file Minecraft + instance disimpan di `Android/data`
   (`getExternalFilesDir(null)`), fallback `filesDir`; runtime JRE/.so tetap di
   `filesDir/runtime` (alasan dlopen). Migrasi sekali jalan dari `filesDir` lama
@@ -20,11 +20,13 @@ versi, atau keputusan teknis penting.**
   `InstanceDownloader` (StateFlow), jadi tetap berjalan di latar belakang.
 - **Fitur utama**: Instance Manager (wizard popup), unduh Minecraft resmi dari
   Mojang (client, assets, libraries, natives), Modrinth (mod & modpack), loader
-  resmi Fabric/Quilt/Forge/NeoForge, background dinamis + palet warna, pemutar
+  resmi Fabric/Quilt/Forge/NeoForge/OptiFine, background dinamis + palet warna, pemutar
   musik bersumber WAJIB YouTube Music (Media3 ExoPlayer + NewPipeExtractor,
   pencarian MUSIC_SONGS + resolve stream audio, playlist tersimpan), overlay kontrol
   sentuh ala Bedrock yang bisa dikustomisasi (geser posisi + tambah/hapus
-  tombol), Setting global (resolusi game, batas FPS, renderer), tab About, login
+  tombol; default ESC/F3/F5/Command/joystick/klik kiri-kanan/lompat/jongkok/
+  inventori; menahan tombol lalu menggeser jari ikut memutar kamera), Setting
+  global (resolusi game, batas FPS, renderer), tab About, login
   akun Microsoft online (device code + Xbox Live/XSTS + profil Minecraft; token
   `msa` dipakai saat meluncur), dan peluncuran game memakai **metode
   PojavLauncher asli** (JRE17/JRE21
@@ -246,14 +248,22 @@ Lokasi data runtime: `filesDir/runtime/` (`jre8/`, `jre17/`, `jre21/`, `lwjgl-br
    kursor GLFW lewat TOUCH_MOVE saja (tanpa TOUCH_DOWN/TOUCH_UP saat drag);
    ketuk atau tahan layar TIDAK mengklik — klik kiri/kanan hanya lewat tombol
    kontrol overlay ATTACK (MOUSE_DOWN/UP 0) dan INTERACT (MOUSE_DOWN/UP 1);
-   jumlah jari berubah = lacak ulang tanpa lompatan. Bar
+   jumlah jari berubah/terangkat = lacak ulang tanpa lompatan (jari yang
+   menahan tombol tidak mengganggu drag kamera). Menahan tombol overlay biasa
+   (mis. ATTACK/INTERACT) lalu menggeser jari melewati touch slop ikut
+   memutar kamera lewat callback `onCameraDrag` sambil tombol tetap ditekan
+   (aim/mining satu jari); `rotateCamera` memakai kursor GLFW bersama. Bar
    status/Exit di atas layar DIHAPUS; saat status FINISHED GameScreen otomatis
    memanggil onExit (kembali ke launcher); Back saat JVM berjalan membuka
    konfirmasi keluar paksa. Tombol musik dalam game bisa digeser (posisi
    fraksi layar disimpan di prefs axel_touch key musicPillX/musicPillY).
    Tombol overlay → keycode GLFW: JUMP 32 (Space), SNEAK 340 (Left Shift),
    SPRINT 341 (Left Ctrl), INVENTORY 69 (E), HOTBAR 49 (1), CHAT 84 (T),
-   DROP 81 (Q), PAUSE 256 (Esc), PERSPECTIVE 294 (F5). Status bridge
+   DROP 81 (Q), PAUSE 256 (Esc), PERSPECTIVE 294 (F5), DEBUG 292 (F3),
+   COMMAND 47 (/). Kontrol default: PAUSE, DEBUG, PERSPECTIVE, COMMAND,
+   JOYSTICK, ATTACK, INTERACT, JUMP, SNEAK, INVENTORY (plus SPRINT/DPAD/
+   CAMERA_GESTURE/CHAT/DROP opsional); joystick tidak berubah warna/ukuran
+   saat dipakai. Status bridge
    dipoll tiap 500 ms; kegagalan ditampilkan jujur di kartu.
 
 ## 5. Aturan & Konvensi (WAJIB)
@@ -500,6 +510,8 @@ Lokasi data runtime: `filesDir/runtime/` (`jre8/`, `jre17/`, `jre21/`, `lwjgl-br
 - 0.9.55/66: fix kompilasi CI 0.9.54 — hapus import `androidx.compose.ui.input.key.nativeKeyEvent` di `ControlPanel.kt` (Unresolved reference; `nativeKeyEvent` adalah properti anggota `KeyEvent`, bukan extension). Cek statis kurung/string seimbang; belum dikompilasi/diuji di perangkat sampai CI hijau.
 
 - 0.9.56/67: **Ikon aplikasi baru** — logo "AX" merah di kotak gelap (dari `uploads/untitled.png`) dijadikan ikon launcher: PNG legacy `mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/ic_launcher.png` + `ic_launcher_round.png` (mask lingkaran) + `ic_launcher_foreground.png` (kanvas adaptive 108dp, logo 56dp di tengah), `mipmap-anydpi-v26/ic_launcher.xml` + `ic_launcher_round.xml` (background `@color/ic_launcher_background` #F44336 + foreground), `values/colors.xml`, manifest `android:icon="@mipmap/ic_launcher"` + `android:roundIcon="@mipmap/ic_launcher_round"`; vektor lama `drawable/ic_launcher.xml` dihapus. Cek statis: XML valid, dimensi PNG sesuai; belum dikompilasi/diuji di perangkat sampai CI hijau.
+
+- 0.9.60/71: **Kontrol default baru + editor ringkas + kamera sambil menahan tombol + OptiFine** - `OverlayConfig.kt`: enum `OverlayFeature.DEBUG` (F3, GLFW 292) dan `COMMAND` (/, GLFW 47); `defaultVisible` = JOYSTICK, ATTACK, INTERACT, JUMP, SNEAK, INVENTORY, PAUSE, DEBUG, PERSPECTIVE, COMMAND; `extraButtons` = SPRINT, DPAD, CAMERA_GESTURE, CHAT, DROP; tata letak default baru (joystick besar kiri, Attack/Interact kanan-tengah, Jump/Sneak kanan, Inventory kiri-bawah, bar ESC/CMD/F3/F5 bawah); `ControlPrefs` versi 4 mereset tata letak & fitur lama sekali ke default baru. `TouchOverlay.kt`: joystick tidak lagi berubah warna/ukuran/bingkai saat dipakai (knob tetap `accent alpha 0.55`); tombol biasa & tombol kustom kini memakai `awaitEachGesture` sendiri: tekan langsung mengaktifkan tombol, geser jari melewati touch slop memanggil `onCameraDrag(dx, dy)` sehingga kamera berputar sambil tombol (mis. Attack untuk mining/aim) tetap ditekan; lepas jari = tombol lepas; area kamera `GameScreen` memakai `rotateCamera` bersama (kursor GLFW persisten, `screenHeightPx` via `onSizeChanged`) dan pelacakan jari yang lebih tahan multi-touch. `ControlPanel.kt`: kartu editor layar penuh bisa di-Minimize/Expand; tombol `Add button` membuka grid `OverlayFeature` untuk menampilkan/menyembunyikan tombol + tombol kustom keybind; baris fitur dipecah maks 4 per baris; label Debug (F3)/Command (/). **OptiFine**: `LoaderType.OPTIFINE` di wizard instance (`ModLoaderClient.optifineVersionsFor` membaca https://optifine.net/downloads, buang preview; `installOptiFine` unduh installer resmi via adloadx/downloadx dengan Referer, validasi `optifine/OptiFineTweaker.class`, ekstrak `launchwrapper-of` streaming 64 KB; MC ≤1.12 boleh tanpa launchwrapper-of karena Mojang sudah membawa launchwrapper; profil loader `mainClass=net.minecraft.launchwrapper.Launch`, `--tweakClass optifine.OptiFineTweaker`); `InstanceDownloader` memanggilnya; `RuntimeManager` memberi peringatan jujur shader/performa mungkin tidak jalan di Pojav/GL4ES; `ModBrowserPanel` menolak mod Modrinth untuk instance OptiFine. Cek statis kurung/string seimbang; belum dikompilasi/diuji di perangkat sampai CI hijau.
 
 - 0.9.59/70: **Klik kiri/kanan hanya lewat tombol kontrol** — handler kamera `GameScreen.kt` tidak lagi memicu klik dari layar: logika tahan 300 ms (klik kiri) dan ketuk cepat <150 ms (klik kanan) dihapus beserta impor `coroutineScope`/`launch` yang tak terpakai; area kamera hanya mengirim `TOUCH_MOVE` untuk memutar kamera (delta relatif, restart tracking saat jumlah jari berubah). Klik kiri = tombol overlay ATTACK, klik kanan = INTERACT (sama seperti sebelumnya). Cek statis kurung/string seimbang; belum dikompilasi/diuji di perangkat sampai CI hijau.
 

@@ -134,7 +134,7 @@ fun ControlPanel(
             color = MaterialTheme.colorScheme.onSurface)
         Spacer(Modifier.height(6.dp))
         val mainFeatures = OverlayFeature.entries.filterNot { it in OverlayFeature.extraButtons }
-        mainFeatures.chunked(5).forEach { rowFeatures ->
+        mainFeatures.chunked(4).forEach { rowFeatures ->
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 rowFeatures.forEach { f ->
                     val on = f in visibleFeatures
@@ -150,15 +150,18 @@ fun ControlPanel(
         Text("Extra buttons", style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(4.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OverlayFeature.extraButtons.forEach { f ->
-                val on = f in visibleFeatures
-                FilterChip(
-                    selected = on,
-                    onClick = { onFeaturesChanged(if (on) visibleFeatures - f else visibleFeatures + f) },
-                    label = { Text("+ " + featureLabel(f)) },
-                )
+        OverlayFeature.extraButtons.toList().chunked(4).forEach { rowFeatures ->
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                rowFeatures.forEach { f ->
+                    val on = f in visibleFeatures
+                    FilterChip(
+                        selected = on,
+                        onClick = { onFeaturesChanged(if (on) visibleFeatures - f else visibleFeatures + f) },
+                        label = { Text("+ " + featureLabel(f)) },
+                    )
+                }
             }
+            Spacer(Modifier.height(4.dp))
         }
 
         Spacer(Modifier.height(10.dp))
@@ -305,6 +308,7 @@ fun ControlPanel(
             visibleFeatures = visibleFeatures,
             customButtons = customButtons,
             onThemeChanged = onThemeChanged,
+            onFeaturesChanged = onFeaturesChanged,
             onCustomButtonsChanged = onCustomButtonsChanged,
             onDismiss = { editorOpen = false },
         )
@@ -323,9 +327,15 @@ private fun ControlFullscreenEditor(
     visibleFeatures: Set<OverlayFeature>,
     customButtons: List<CustomButton>,
     onThemeChanged: (OverlayTheme) -> Unit,
+    onFeaturesChanged: (Set<OverlayFeature>) -> Unit,
     onCustomButtonsChanged: (List<CustomButton>) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    var selected by remember { mutableStateOf<OverlayFeature?>(null) }
+    var selectedCustomId by remember { mutableStateOf<String?>(null) }
+    var minimized by remember { mutableStateOf(false) }
+    var addMenuOpen by remember { mutableStateOf(false) }
+    var customDialogOpen by remember { mutableStateOf(false) }
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
@@ -347,8 +357,6 @@ private fun ControlFullscreenEditor(
             }
             onDispose { }
         }
-        var selected by remember { mutableStateOf<OverlayFeature?>(null) }
-        var selectedCustomId by remember { mutableStateOf<String?>(null) }
         val selectedCustom = selectedCustomId?.let { id -> customButtons.firstOrNull { it.id == id } }
         val selLayout = selected?.let { f -> theme.layouts.firstOrNull { it.feature == f } }
         val editorThemeState = rememberUpdatedState(theme)
@@ -423,66 +431,135 @@ private fun ControlFullscreenEditor(
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.weight(1f),
                         )
-                        OutlinedButton(onClick = {
-                            onThemeChanged(theme.copy(layouts = OverlayTheme.defaultLayout()))
-                            onCustomButtonsChanged(
-                                customButtons.mapIndexed { idx, b ->
-                                    val (dx, dy) = defaultCustomPosition(idx)
-                                    b.copy(offsetXFraction = dx, offsetYFraction = dy)
-                                }
+                        OutlinedButton(onClick = { minimized = !minimized }) {
+                            IconLabel(
+                                if (minimized) MinimalIconKind.EXPAND else MinimalIconKind.CHEVRON_DOWN,
+                                if (minimized) "Expand" else "Minimize",
+                                tint = Color.White,
                             )
-                            selected = null
-                            selectedCustomId = null
-                        }) { Text("Reset Positions", color = Color.White) }
+                        }
                         Spacer(Modifier.width(8.dp))
                         Button(onClick = onDismiss) { IconLabel(MinimalIconKind.CHECK, "Done", tint = MaterialTheme.colorScheme.onPrimary) }
                     }
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "Drag buttons to move them. The selected button's size can be adjusted below.",
-                        color = Color.White.copy(alpha = 0.8f),
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        val label = selectedCustom?.label
-                            ?: selected?.let { featureLabel(it) }
-                            ?: "No button selected"
-                        val selSize = selLayout?.sizeDp ?: selectedCustom?.sizeDp
+                    if (!minimized) {
+                        Spacer(Modifier.height(4.dp))
                         Text(
-                            if (selSize != null) "Selected: " + label + " (" + selSize.toInt() + "dp)"
-                            else label,
-                            color = Color.White,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
+                            "Drag buttons to move them. Tap Add button to show hidden buttons or add a custom keybind button. In game, hold a button and drag to rotate the camera while it stays pressed.",
+                            color = Color.White.copy(alpha = 0.8f),
+                            style = MaterialTheme.typography.labelSmall,
                         )
-                        if (selSize != null) {
-                            Spacer(Modifier.width(12.dp))
-                            Text("Size", color = Color.White.copy(alpha = 0.8f),
-                                style = MaterialTheme.typography.labelSmall)
-                            Slider(
-                                value = selSize,
-                                onValueChange = { v ->
-                                    val l = selLayout
-                                    val c = selectedCustom
-                                    if (l != null) {
-                                        onThemeChanged(theme.withLayout(l.copy(sizeDp = v)))
-                                    } else if (c != null) {
-                                        onCustomButtonsChanged(
-                                            customButtons.map { if (it.id == c.id) it.copy(sizeDp = v) else it }
-                                        )
-                                    }
-                                },
-                                valueRange = 40f..150f,
-                                modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                        Spacer(Modifier.height(6.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            val label = selectedCustom?.label
+                                ?: selected?.let { featureLabel(it) }
+                                ?: "No button selected"
+                            val selSize = selLayout?.sizeDp ?: selectedCustom?.sizeDp
+                            Text(
+                                if (selSize != null) "Selected: " + label + " (" + selSize.toInt() + "dp)"
+                                else label,
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
                             )
-                            Text(selSize.toInt().toString() + "dp", color = Color.White,
-                                style = MaterialTheme.typography.labelSmall)
+                            if (selSize != null) {
+                                Spacer(Modifier.width(12.dp))
+                                Text("Size", color = Color.White.copy(alpha = 0.8f),
+                                    style = MaterialTheme.typography.labelSmall)
+                                Slider(
+                                    value = selSize,
+                                    onValueChange = { v ->
+                                        val l = selLayout
+                                        val c = selectedCustom
+                                        if (l != null) {
+                                            onThemeChanged(theme.withLayout(l.copy(sizeDp = v)))
+                                        } else if (c != null) {
+                                            onCustomButtonsChanged(
+                                                customButtons.map { if (it.id == c.id) it.copy(sizeDp = v) else it }
+                                            )
+                                        }
+                                    },
+                                    valueRange = 40f..150f,
+                                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                                )
+                                Text(selSize.toInt().toString() + "dp", color = Color.White,
+                                    style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            OutlinedButton(onClick = { addMenuOpen = !addMenuOpen }) {
+                                IconLabel(
+                                    MinimalIconKind.PLUS,
+                                    if (addMenuOpen) "Close add menu" else "Add button",
+                                    tint = Color.White,
+                                )
+                            }
+                            OutlinedButton(onClick = {
+                                onThemeChanged(theme.copy(layouts = OverlayTheme.defaultLayout()))
+                                onCustomButtonsChanged(
+                                    customButtons.mapIndexed { idx, b ->
+                                        val (dx, dy) = defaultCustomPosition(idx)
+                                        b.copy(offsetXFraction = dx, offsetYFraction = dy)
+                                    }
+                                )
+                                selected = null
+                                selectedCustomId = null
+                            }) { Text("Reset Positions", color = Color.White) }
+                        }
+                        if (addMenuOpen) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                "Show / hide buttons — tap to add or remove",
+                                color = Color.White.copy(alpha = 0.85f),
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            LazyVerticalGrid(
+                                columns = GridCells.Adaptive(minSize = 112.dp),
+                                modifier = Modifier.fillMaxWidth().heightIn(max = 112.dp),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                items(OverlayFeature.entries) { f ->
+                                    val on = f in visibleFeatures
+                                    FilterChip(
+                                        selected = on,
+                                        onClick = {
+                                            onFeaturesChanged(if (on) visibleFeatures - f else visibleFeatures + f)
+                                        },
+                                        label = { Text(featureLabel(f), maxLines = 1) },
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Button(
+                                onClick = {
+                                    if (customButtons.size < MAX_CUSTOM_BUTTONS) customDialogOpen = true
+                                },
+                                enabled = customButtons.size < MAX_CUSTOM_BUTTONS,
+                            ) { IconLabel(MinimalIconKind.PLUS, "Add custom keybind button") }
                         }
                     }
                 }
             }
         }
+    }
+    if (customDialogOpen) {
+        CustomButtonDialog(
+            initial = null,
+            nextIndex = customButtons.size,
+            onDismiss = { customDialogOpen = false },
+            onSave = { saved ->
+                onCustomButtonsChanged(customButtons + saved)
+                selectedCustomId = saved.id
+                selected = null
+                customDialogOpen = false
+                addMenuOpen = false
+            },
+        )
     }
 }
 
@@ -618,4 +695,6 @@ private fun featureLabel(f: OverlayFeature): String = when (f) {
     OverlayFeature.DROP -> "Drop (Q)"
     OverlayFeature.PERSPECTIVE -> "Perspective (F5)"
     OverlayFeature.PAUSE -> "Pause (Esc)"
+    OverlayFeature.DEBUG -> "Debug (F3)"
+    OverlayFeature.COMMAND -> "Command (/)"
 }

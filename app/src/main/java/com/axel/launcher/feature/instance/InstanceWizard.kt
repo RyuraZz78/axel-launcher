@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -118,11 +119,13 @@ fun CreateInstanceWizard(
             val quilt = async { check { mc.id in loaderClient.quiltGames() } }
             val forge = async { check { loaderClient.forgeVersionsFor(mc.id).isNotEmpty() } }
             val neo = async { check { loaderClient.neoForgeVersionsFor(mc.id).isNotEmpty() } }
+            val optifine = async { check { loaderClient.optifineVersionsFor(mc.id).isNotEmpty() } }
             listOf(
                 LoaderType.FABRIC to fabric.await(),
                 LoaderType.QUILT to quilt.await(),
                 LoaderType.FORGE to forge.await(),
                 LoaderType.NEOFORGE to neo.await(),
+                LoaderType.OPTIFINE to optifine.await(),
             )
         }
         val unsupported = results.filter { it.second.getOrNull() == false }.map { it.first }.toSet()
@@ -153,6 +156,7 @@ fun CreateInstanceWizard(
                     LoaderType.QUILT -> loaderClient.quiltLoaderVersions()
                     LoaderType.FORGE -> loaderClient.forgeVersionsFor(mc.id)
                     LoaderType.NEOFORGE -> loaderClient.neoForgeVersionsFor(mc.id)
+                    LoaderType.OPTIFINE -> loaderClient.optifineVersionsFor(mc.id)
                 }
             }.onSuccess { list -> loaderVersions = list; loaderVersionSelected = list.firstOrNull(); loadingLoader = false }
             .onFailure { e ->
@@ -310,9 +314,13 @@ fun CreateInstanceWizard(
                 val loaderOptions = supportedLoaders?.let { avail ->
                     LoaderType.entries.filter { it == LoaderType.VANILLA || it in avail }
                 } ?: listOf(LoaderType.VANILLA)
-                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                ) {
                     loaderOptions.forEach { lt ->
-                        FilterChip(selected = loaderChoice == lt, onClick = { loaderChoice = lt; loaderVersionSelected = null; loadLoaderVersions() }, label = { Text(lt.name) })
+                        val label = if (lt == LoaderType.OPTIFINE) "OptiFine" else lt.name
+                        FilterChip(selected = loaderChoice == lt, onClick = { loaderChoice = lt; loaderVersionSelected = null; loadLoaderVersions() }, label = { Text(label) })
                     }
                 }
                 if (!checkingLoaders && selected != null && loaderOptions.size == 1) {
@@ -368,7 +376,8 @@ fun CreateInstanceWizard(
                 Spacer(Modifier.height(8.dp))
 
                 // -- RINGKASAN + CONFIRM --
-                Text("Summary: " + (selected?.id ?: "no version selected") + " · " + loaderChoice.name +
+                val loaderSummary = if (loaderChoice == LoaderType.OPTIFINE) "OptiFine" else loaderChoice.name
+                Text("Summary: " + (selected?.id ?: "no version selected") + " · " + loaderSummary +
                     (loaderVersionSelected?.let { " " + it } ?: ""),
                     style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.height(5.dp))

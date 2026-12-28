@@ -66,6 +66,7 @@ private fun loaderLabelOf(loader: LoaderType): String = when (loader) {
     LoaderType.QUILT -> "Quilt"
     LoaderType.FORGE -> "Forge"
     LoaderType.NEOFORGE -> "NeoForge"
+    LoaderType.OPTIFINE -> "OptiFine"
 }
 
 /** Perkiraan urutan versi Minecraft/loader (angka lebih besar = lebih baru). */
@@ -355,6 +356,7 @@ fun ModpackDialog(
                 LoaderType.QUILT -> loaderClient.quiltLoaderVersions()
                 LoaderType.FORGE -> loaderClient.forgeVersionsFor(mc)
                 LoaderType.NEOFORGE -> loaderClient.neoForgeVersionsFor(mc)
+                LoaderType.OPTIFINE -> emptyList()
                 LoaderType.VANILLA -> emptyList()
             }
         }.onSuccess { list ->

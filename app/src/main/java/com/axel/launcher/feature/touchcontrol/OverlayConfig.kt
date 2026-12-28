@@ -10,21 +10,21 @@ import kotlinx.serialization.Serializable
 @Serializable
 enum class OverlayFeature {
     JOYSTICK, DPAD, JUMP, SNEAK, SPRINT, ATTACK, INTERACT, CAMERA_GESTURE, INVENTORY,
-    // Tombol tambahan yang bisa ditambahkan pengguna lewat menu Setting > Kontrol.
-    CHAT, DROP, PERSPECTIVE, PAUSE;
+    // Tombol tambahan yang bisa ditambahkan pengguna lewat menu Setting > Kontrol
+    // atau tombol "Add button" di editor kontrol layar penuh.
+    CHAT, DROP, PERSPECTIVE, PAUSE, DEBUG, COMMAND;
 
     companion object {
-        /** Tombol tambahan (awalnya belum tampil sampai pengguna menambahkannya). */
-        val extraButtons: Set<OverlayFeature> = setOf(CHAT, DROP, PERSPECTIVE, PAUSE)
         /**
-         * Fitur yang tampil secara default: tata letak gaya Bedrock — joystick
-         * besar di kiri, Sprint/Attack di tengah-kanan, Jump/Sneak/Interact di
-         * kanan. Hotbar Minecraft bisa diketuk langsung di bawah layar (tanpa
-         * tombol overlay). D-Pad & gesture kamera tersedia lewat menu Kontrol
-         * tetapi tidak tampil default.
+         * Kontrol default: ESC, F3, F5, Command (/), joystick, klik kiri
+         * (Attack), klik kanan (Interact), lompat, jongkok, dan inventori.
          */
-        val defaultVisible: Set<OverlayFeature> =
-            entries.toSet() - CAMERA_GESTURE - DPAD - extraButtons
+        val defaultVisible: Set<OverlayFeature> = setOf(
+            JOYSTICK, ATTACK, INTERACT, JUMP, SNEAK, INVENTORY,
+            PAUSE, DEBUG, PERSPECTIVE, COMMAND,
+        )
+        /** Tombol opsional yang belum tampil default dan bisa ditambahkan pengguna. */
+        val extraButtons: Set<OverlayFeature> = entries.toSet() - defaultVisible
     }
 }
 
@@ -63,23 +63,27 @@ data class OverlayTheme(
 
     companion object {
         fun defaultLayout(): List<ControlButtonLayout> = listOf(
-            // Gaya referensi Bedrock: joystick besar kiri-bawah.
+            // Joystick besar kiri-bawah.
             ControlButtonLayout(OverlayFeature.JOYSTICK, -0.68f, 0.16f, 160f),
-            // Kolom tengah-kanan: Sprint (>>) di atas, Attack (pedang) di bawah.
-            ControlButtonLayout(OverlayFeature.SPRINT, 0.43f, -0.30f, 66f),
+            // Klik kiri (Attack/pedang) & klik kanan (Interact/bidik).
             ControlButtonLayout(OverlayFeature.ATTACK, 0.43f, 0.52f, 66f),
-            // Kolom kanan: Jump (↑), Sneak (↓), Interact (bidik).
+            ControlButtonLayout(OverlayFeature.INTERACT, 0.84f, 0.62f, 72f),
+            // Kolom kanan: Jump (↑), Sneak (↓).
             ControlButtonLayout(OverlayFeature.JUMP, 0.84f, -0.78f, 72f),
             ControlButtonLayout(OverlayFeature.SNEAK, 0.84f, -0.10f, 72f),
-            ControlButtonLayout(OverlayFeature.INTERACT, 0.84f, 0.62f, 72f),
-            // Fitur lain yang tetap tersedia.
+            // Inventori di kiri atas, sejajar joystick.
             ControlButtonLayout(OverlayFeature.INVENTORY, -0.68f, -0.70f, 60f),
+            // Baris atas: ESC, Command (/), F3, F5.
+            ControlButtonLayout(OverlayFeature.PAUSE, -0.97f, -0.85f, 48f),
+            ControlButtonLayout(OverlayFeature.COMMAND, -0.30f, -0.85f, 52f),
+            ControlButtonLayout(OverlayFeature.DEBUG, 0.12f, -0.85f, 52f),
+            ControlButtonLayout(OverlayFeature.PERSPECTIVE, 0.62f, -0.85f, 52f),
+            // Tombol opsional (tersembunyi sampai ditambahkan pengguna).
+            ControlButtonLayout(OverlayFeature.SPRINT, 0.43f, -0.30f, 66f),
             ControlButtonLayout(OverlayFeature.DPAD, -0.68f, 0.16f, 140f),
             ControlButtonLayout(OverlayFeature.CAMERA_GESTURE, 0f, 0f, 48f, 0.6f),
-            ControlButtonLayout(OverlayFeature.CHAT, -0.35f, -0.85f, 52f),
-            ControlButtonLayout(OverlayFeature.DROP, -0.15f, -0.85f, 52f),
-            ControlButtonLayout(OverlayFeature.PERSPECTIVE, 0.72f, -0.85f, 52f),
-            ControlButtonLayout(OverlayFeature.PAUSE, 0.97f, -0.85f, 48f),
+            ControlButtonLayout(OverlayFeature.CHAT, -0.55f, -0.85f, 50f),
+            ControlButtonLayout(OverlayFeature.DROP, -0.12f, -0.85f, 50f),
         )
 
         /** Nebula — ungu/biru galaksi, glow lembut, blur aktif. */

@@ -229,6 +229,14 @@ Ini bagian terpenting — jangan lewati sebelum menulis kode launch.
 ## 0.9.28 — Fix import MojangClient di panel Mainkan
 - Menambahkan import `MojangClient` yang hilang di `GameLaunchPanel.kt` (penyebab gagal kompilasi CI 0.9.27). Audit statis internal: import, tanda tangan fungsi, simbol JNI, dan keseimbangan kurung semua diverifikasi.
 
+## 0.9.60 — Kontrol default baru, kamera saat menahan tombol, dan OptiFine
+- **Kontrol default baru**: ESC, F3, F5, Command (/), joystick, klik kiri (Attack), klik kanan (Interact), lompat, jongkok, dan inventori tampil otomatis (migrasi sekali jalan untuk pengguna lama). Sprint, D-pad, gestur kamera, Chat, dan Drop tetap tersedia sebagai tombol opsional.
+- **Editor kontrol layar penuh**: kartu atas bisa di-Minimize/Expand, tombol **Add button** membuka daftar semua tombol (tampilkan/sembunyikan) plus pembuat tombol kustom keybind.
+- **Joystick**: warna, ukuran, dan bingkai tidak berubah lagi saat joystick sedang dipakai.
+- **Kamera sambil menahan tombol**: tahan tombol kontrol (mis. Attack/Interact) lalu geser jari — kamera ikut berputar sementara tombol tetap ditekan, memudahkan aim/mining; jari kedua yang menggeser area layar juga tetap memutar kamera.
+- **OptiFine**: opsi **OptiFine** di wizard instance (daftar rilis resmi optifine.net, unduh installer resmi, ekstrak launchwrapper-of, profil launchwrapper + `OptiFineTweaker`). Catatan jujur: shader/performa OptiFine mungkin belum bekerja di Pojav/GL4ES; Modrinth mod tidak didukung di instance OptiFine.
+- Catatan jujur: perubahan lolos cek statis; kompilasi lewat GitHub Actions dan pengujian di HP tetap diperlukan.
+
 ## 0.9.59 — Klik kiri/kanan hanya melalui tombol kontrol
 - Area layar kamera kini hanya memutar kamera; ketuk atau tahan layar tidak lagi mengklik.
 - Klik kiri hanya lewat tombol kontrol **Attack** dan klik kanan hanya lewat **Interact** (bisa diaktifkan/diatur di tab Kontrol).

@@ -108,7 +108,8 @@ object InstanceDownloader {
                 }
                 val lv = request.loaderVersion
                 if (request.loader != LoaderType.VANILLA && !lv.isNullOrBlank()) {
-                    update { it.copy(phase = "Installing " + request.loader.name + " " + lv + "…", progress = -1f) }
+                    val loaderName = if (request.loader == LoaderType.OPTIFINE) "OptiFine" else request.loader.name
+                    update { it.copy(phase = "Installing " + loaderName + " " + lv + "…", progress = -1f) }
                     val instanceRoot = File(repo.instanceDir(inst.id), "loaderlibs").apply { mkdirs() }
                     val profile = when (request.loader) {
                         LoaderType.FABRIC -> loaderClient.installFabric(entry.id, lv, libsDir) { f, p ->
@@ -122,6 +123,9 @@ object InstanceDownloader {
                         }
                         LoaderType.NEOFORGE -> loaderClient.installNeoForge(entry.id, lv, libsDir, instanceRoot) { f, p ->
                             update { it.copy(phase = "NeoForge: " + f, progress = p) }
+                        }
+                        LoaderType.OPTIFINE -> loaderClient.installOptiFine(entry.id, lv, libsDir) { f, p ->
+                            update { it.copy(phase = "OptiFine: " + f, progress = p) }
                         }
                         LoaderType.VANILLA -> error("vanilla does not enter the loader branch")
                     }

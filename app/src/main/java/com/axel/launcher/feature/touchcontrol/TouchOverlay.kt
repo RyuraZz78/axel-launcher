@@ -36,6 +36,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
+import kotlin.math.hypot
 
 /**
  * Overlay kontrol sentuh gaya Bedrock (joystick/area gerak besar di kiri,
@@ -62,6 +63,12 @@ fun TouchOverlay(
     onSelect: ((OverlayFeature) -> Unit)? = null,
     /** Vektor gerak joystick/d-pad: x (-1 kiri..1 kanan), y (-1 atas..1 bawah). */
     onJoystick: ((Float, Float) -> Unit)? = null,
+    /**
+     * Jari digeser saat sebuah tombol sedang ditekan (dx, dy dalam piksel
+     * layar): dipakai untuk memutar kamera sambil tombol tetap aktif
+     * (mis. tahan Attack lalu geser untuk aim/mining).
+     */
+    onCameraDrag: ((Float, Float) -> Unit)? = null,
     /** Slot hotbar 1..9 ditekan. */
     onHotbarSlot: ((Int) -> Unit)? = null,
     /** Tombol kustom buatan pengguna (label + keybind sendiri). */
@@ -100,6 +107,7 @@ fun TouchOverlay(
                 availHpx = with(density) { availH.toPx() },
                 onPressed = { pressed -> onButton(layout.feature, pressed) },
                 onVec = onJoystick,
+                onCameraDrag = onCameraDrag,
                 onDragStart = { onSelect?.invoke(layout.feature) },
                 onDragDelta = { dx, dy -> onMove?.invoke(layout.feature, dx, dy) },
             )
@@ -119,6 +127,7 @@ fun TouchOverlay(
                 availWpx = with(density) { availW.toPx() },
                 availHpx = with(density) { availH.toPx() },
                 onPressed = { pressed -> onCustomButton?.invoke(button, pressed) },
+                onCameraDrag = onCameraDrag,
                 onDragStart = { onSelectCustom?.invoke(button) },
                 onDragDelta = { dx, dy -> onCustomMove?.invoke(button, dx, dy) },
             )
@@ -154,6 +163,7 @@ private fun OverlayButton(
     availHpx: Float,
     onPressed: (Boolean) -> Unit,
     onVec: ((Float, Float) -> Unit)?,
+    onCameraDrag: ((Float, Float) -> Unit)?,
     onDragStart: () -> Unit,
     onDragDelta: (Float, Float) -> Unit,
 ) {
@@ -164,6 +174,7 @@ private fun OverlayButton(
     // Callback terbaru selalu dipakai walau pointerInput tidak dibuat ulang.
     val currentOnPressed by rememberUpdatedState(onPressed)
     val currentOnVec by rememberUpdatedState(onVec)
+    val currentOnCameraDrag by rememberUpdatedState(onCameraDrag)
     val currentOnDragStart by rememberUpdatedState(onDragStart)
     val currentOnDragDelta by rememberUpdatedState(onDragDelta)
 
@@ -246,23 +257,55 @@ private fun OverlayButton(
             }
         }
     } else {
+        // Tombol biasa: tekan = tombol aktif (mis. mouse kiri Attack). Bila jari
+        // digeser melewati touch slop, gerakan itu juga memutar kamera sambil
+        // tombol tetap ditekan — memudahkan aim/mining dengan satu jari.
         Modifier.pointerInput(feature, dragMode) {
-            detectTapGestures(
-                onPress = {
-                    pressed = true
-                    currentOnPressed(true)
-                    try {
-                        tryAwaitRelease()
-                    } finally {
-                        pressed = false
-                        currentOnPressed(false)
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                down.consume()
+                pressed = true
+                currentOnPressed(true)
+                val slop = viewConfiguration.touchSlop
+                var lastPos = down.position
+                var cameraActive = false
+                var pendingX = 0f
+                var pendingY = 0f
+                try {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            change.consume()
+                            break
+                        }
+                        val delta = change.position - lastPos
+                        lastPos = change.position
+                        if (delta.x == 0f && delta.y == 0f) continue
+                        change.consume()
+                        if (!cameraActive) {
+                            pendingX += delta.x
+                            pendingY += delta.y
+                            if (hypot(pendingX, pendingY) > slop) {
+                                cameraActive = true
+                                currentOnCameraDrag?.invoke(pendingX, pendingY)
+                            }
+                        } else {
+                            currentOnCameraDrag?.invoke(delta.x, delta.y)
+                        }
                     }
-                },
-            )
+                } finally {
+                    pressed = false
+                    currentOnPressed(false)
+                }
+            }
         }
     }
 
-    val highlighted = pressed || (dragMode && selected)
+    // Joystick tidak berubah warna/ukuran/tebal bingkai saat sedang dipakai —
+    // hanya disorot ketika dipilih di mode editor.
+    val pressedVisual = pressed && !isJoystick
+    val highlighted = if (isJoystick) (dragMode && selected) else (pressed || (dragMode && selected))
     val bg = when {
         highlighted -> theme.accent
         else -> theme.container
@@ -273,7 +316,7 @@ private fun OverlayButton(
     Box(
         modifier
             .size(layout.size)
-            .scale(if (pressed && !dragMode) 0.94f else 1f)
+            .scale(if (pressedVisual && !dragMode) 0.94f else 1f)
             .alpha(layout.opacity)
             .clip(shape)
             .background(bg)
@@ -281,7 +324,7 @@ private fun OverlayButton(
                 when {
                     dragMode && selected -> 4.dp
                     dragMode -> 2.5.dp
-                    pressed -> 3.dp
+                    pressedVisual -> 3.dp
                     else -> 2.dp
                 },
                 borderColor,
@@ -291,7 +334,7 @@ private fun OverlayButton(
         contentAlignment = Alignment.Center,
     ) {
         when {
-            isJoystick -> JoystickFace(theme, thumbX, thumbY, pressed, dragMode)
+            isJoystick -> JoystickFace(theme, thumbX, thumbY, dragMode)
             isDpad -> DPadFace(theme, thumbX, thumbY, pressed, fg)
             else -> OverlayIcon(feature, fg, Modifier.fillMaxSize(0.58f))
         }
@@ -300,7 +343,7 @@ private fun OverlayButton(
 
 /** Wajah joystick: kotak luar terang + knob kotak yang mengikuti jari. */
 @Composable
-private fun JoystickFace(theme: OverlayTheme, tx: Float, ty: Float, pressed: Boolean, dragMode: Boolean) {
+private fun JoystickFace(theme: OverlayTheme, tx: Float, ty: Float, dragMode: Boolean) {
     Canvas(Modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height
@@ -319,9 +362,9 @@ private fun JoystickFace(theme: OverlayTheme, tx: Float, ty: Float, pressed: Boo
             cornerRadius = CornerRadius(w * 0.11f, w * 0.11f),
             style = Stroke(width = w * 0.025f),
         )
-        // Knob tengah.
+        // Knob tengah — warna tetap sama, tidak berubah saat joystick dipakai.
         drawRoundRect(
-            color = if (pressed) theme.accent else theme.accent.copy(alpha = 0.55f),
+            color = theme.accent.copy(alpha = 0.55f),
             topLeft = topLeft,
             size = Size(thumb, thumb),
             cornerRadius = radius,
@@ -380,7 +423,8 @@ private fun DPadFace(theme: OverlayTheme, tx: Float, ty: Float, pressed: Boolean
 @Composable
 private fun OverlayIcon(feature: OverlayFeature, color: Color, modifier: Modifier) {
     when (feature) {
-        OverlayFeature.CHAT, OverlayFeature.DROP, OverlayFeature.PAUSE, OverlayFeature.PERSPECTIVE -> {
+        OverlayFeature.CHAT, OverlayFeature.DROP, OverlayFeature.PAUSE, OverlayFeature.PERSPECTIVE,
+        OverlayFeature.DEBUG, OverlayFeature.COMMAND -> {
             Text(
                 textLabelFor(feature),
                 color = color,
@@ -497,11 +541,13 @@ private fun CustomOverlayButton(
     availWpx: Float,
     availHpx: Float,
     onPressed: (Boolean) -> Unit,
+    onCameraDrag: ((Float, Float) -> Unit)?,
     onDragStart: () -> Unit,
     onDragDelta: (Float, Float) -> Unit,
 ) {
     var pressed by remember(button.id) { mutableStateOf(false) }
     val currentOnPressed by rememberUpdatedState(onPressed)
+    val currentOnCameraDrag by rememberUpdatedState(onCameraDrag)
     val currentOnDragStart by rememberUpdatedState(onDragStart)
     val currentOnDragDelta by rememberUpdatedState(onDragDelta)
     val shape = RoundedCornerShape((theme.cornerRadiusDp.coerceAtLeast(8f)).dp)
@@ -532,19 +578,46 @@ private fun CustomOverlayButton(
             }
         }
     } else {
+        // Tombol kustom juga bisa digeser untuk memutar kamera sambil ditekan.
         Modifier.pointerInput(button.id, dragMode) {
-            detectTapGestures(
-                onPress = {
-                    pressed = true
-                    currentOnPressed(true)
-                    try {
-                        tryAwaitRelease()
-                    } finally {
-                        pressed = false
-                        currentOnPressed(false)
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                down.consume()
+                pressed = true
+                currentOnPressed(true)
+                val slop = viewConfiguration.touchSlop
+                var lastPos = down.position
+                var cameraActive = false
+                var pendingX = 0f
+                var pendingY = 0f
+                try {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            change.consume()
+                            break
+                        }
+                        val delta = change.position - lastPos
+                        lastPos = change.position
+                        if (delta.x == 0f && delta.y == 0f) continue
+                        change.consume()
+                        if (!cameraActive) {
+                            pendingX += delta.x
+                            pendingY += delta.y
+                            if (hypot(pendingX, pendingY) > slop) {
+                                cameraActive = true
+                                currentOnCameraDrag?.invoke(pendingX, pendingY)
+                            }
+                        } else {
+                            currentOnCameraDrag?.invoke(delta.x, delta.y)
+                        }
                     }
-                },
-            )
+                } finally {
+                    pressed = false
+                    currentOnPressed(false)
+                }
+            }
         }
     }
 
@@ -603,6 +676,8 @@ private fun textLabelFor(f: OverlayFeature): String = when (f) {
     OverlayFeature.DROP -> "DROP"
     OverlayFeature.PERSPECTIVE -> "F5"
     OverlayFeature.PAUSE -> "ESC"
+    OverlayFeature.DEBUG -> "F3"
+    OverlayFeature.COMMAND -> "CMD"
     else -> ""
 }
 

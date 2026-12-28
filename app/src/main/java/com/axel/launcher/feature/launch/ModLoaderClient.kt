@@ -13,7 +13,9 @@ import okhttp3.Request
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
 import java.security.MessageDigest
+import java.util.zip.ZipFile
 
 /**
  * Klien mod loader dari metadata RESMI masing-masing proyek — kompatibilitas
@@ -23,6 +25,7 @@ import java.security.MessageDigest
  *  - Forge:     https://files.minecraftforge.net/maven/net/minecraftforge/forge/maven-metadata.xml
  *               (+ daftar dari https://files.minecraftforge.net/api/versions/minecraft)
  *  - NeoForge:  https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml
+ *  - OptiFine:  https://optifine.net/downloads + https://optifine.net/adloadx (installer resmi)
  *
  * Hasil instalasi disimpan sebagai [LoaderProfile] (loader-profile.json di
  * folder instance) yang dibaca RuntimeManager.buildLaunchSpec: classpath
@@ -56,7 +59,7 @@ data class FabricLibraryDto(
 /** Profil loader terpasang — disimpan per instance (loader-profile.json). */
 @Serializable
 data class LoaderProfile(
-    val loader: String = "vanilla",               // fabric | quilt | forge | neoforge
+    val loader: String = "vanilla",               // fabric | quilt | forge | neoforge | optifine
     val minecraftVersion: String = "",
     val loaderVersion: String = "",
     val mainClass: String = "",
@@ -83,12 +86,16 @@ class ModLoaderClient(
         }
     }
 
-    private fun downloadStreaming(url: String, dest: File, sha1: String, onProgress: (Float) -> Unit) {
+    private fun downloadStreaming(
+        url: String, dest: File, sha1: String, referer: String? = null,
+        onProgress: (Float) -> Unit,
+    ) {
         dest.parentFile?.mkdirs()
         val part = File(dest.parentFile, dest.name + ".part")
         try {
             var offset = part.takeIf { it.exists() && it.length() > 0 }?.length() ?: 0L
             val builder = Request.Builder().url(url).header("User-Agent", userAgent)
+            if (!referer.isNullOrBlank()) builder.header("Referer", referer)
             if (offset > 0) builder.header("Range", "bytes=" + offset + "-")
             http.newCall(builder.get().build()).execute().use { resp ->
                 when {
@@ -360,6 +367,133 @@ class ModLoaderClient(
             forgeVersionJson = text)
     }
 
+    // ───────────────────────── OptiFine ─────────────────────────
+
+    /** Salin stream entry zip ke file tujuan (streaming 64 KB, tanpa readBytes). */
+    private fun copyStreaming(input: InputStream, dest: File) {
+        dest.parentFile?.mkdirs()
+        val part = File(dest.parentFile, dest.name + ".part")
+        try {
+            BufferedInputStream(input, 64 * 1024).use { bis ->
+                FileOutputStream(part, false).use { out ->
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = bis.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                    }
+                }
+            }
+            if (dest.exists()) dest.delete()
+            check(part.renameTo(dest)) { "Failed to install " + dest.name }
+        } catch (e: Exception) {
+            part.delete()
+            throw e
+        }
+    }
+
+    /**
+     * Daftar rilis OptiFine stabil (bukan preview) untuk satu versi Minecraft,
+     * diambil dari halaman resmi https://optifine.net/downloads.
+     */
+    suspend fun optifineVersionsFor(mcVersion: String): List<String> = withContext(io) {
+        val html = getText("https://optifine.net/downloads")
+        val pattern = Regex("""[?&]f=OptiFine_""" + Regex.escape(mcVersion) + """_([A-Za-z0-9_]+)[.]jar""")
+        val versions = pattern.findAll(html).map { it.groupValues[1] }
+            .filterNot { it.contains("preview", ignoreCase = true) }
+            .distinct().toList()
+        if (versions.isEmpty()) {
+            throw ModLoaderException("No OptiFine release for Minecraft $mcVersion on optifine.net (preview builds are not listed).")
+        }
+        versions
+    }
+
+    /**
+     * Pasang OptiFine dari situs resmi optifine.net: unduh jar installer resmi
+     * (halaman adloadx -> tautan downloadx), lalu ambil launchwrapper-of yang
+     * tertanam di dalamnya. Profil peluncuran memakai
+     * net.minecraft.launchwrapper.Launch + --tweakClass optifine.OptiFineTweaker
+     * seperti profil yang dibuat installer resmi.
+     */
+    suspend fun installOptiFine(
+        mcVersion: String, ofVersion: String, libsRoot: File,
+        onProgress: (String, Float) -> Unit = { _, _ -> },
+    ): LoaderProfile = withContext(io) {
+        val safeMc = mcVersion.trim()
+        val safeVer = ofVersion.trim()
+        val token = Regex("[A-Za-z0-9_.-]+")
+        if (safeMc.isBlank() || safeVer.isBlank() || !token.matches(safeMc) || !token.matches(safeVer)) {
+            throw ModLoaderException("Invalid OptiFine/Minecraft version: $mcVersion / $ofVersion")
+        }
+        val jarName = "OptiFine_" + safeMc + "_" + safeVer + ".jar"
+        val fullVersion = safeMc + "_" + safeVer
+        val ofJar = File(
+            File(File(File(libsRoot, "optifine"), "OptiFine"), fullVersion),
+            "OptiFine-" + fullVersion + ".jar",
+        )
+        if (!(ofJar.exists() && ofJar.length() > 0)) {
+            val adPageUrl = "https://optifine.net/adloadx?f=" + jarName
+            val adHtml = getText(adPageUrl)
+            val link = Regex("""downloadx[?]f=[^"'<>\s]+""").find(adHtml)?.value
+                ?: throw ModLoaderException(
+                    "OptiFine download link for $jarName was not found on optifine.net — the download page may have changed."
+                )
+            val downloadUrl = if (link.startsWith("http")) link else "https://optifine.net/" + link.removePrefix("/")
+            downloadStreaming(downloadUrl, ofJar, "", referer = adPageUrl) { p -> onProgress(ofJar.name, p) }
+        }
+        val launchInfo = ZipFile(ofJar).use { zf ->
+            val names = zf.entries().asSequence().map { it.name }.toList()
+            if ("optifine/OptiFineTweaker.class" !in names) {
+                throw ModLoaderException("Downloaded $jarName is not a valid OptiFine jar (OptiFineTweaker missing).")
+            }
+            val lwEntryName = names.firstOrNull {
+                it.startsWith("launchwrapper-of-") && it.endsWith(".jar") && !it.contains('/')
+            }
+            val txtEntry = zf.getEntry("launchwrapper-of.txt")
+            val txtVer = if (txtEntry != null) {
+                zf.getInputStream(txtEntry).bufferedReader(Charsets.UTF_8).use { it.readText().trim() }
+            } else ""
+            val lwVersion = txtVer.takeIf { it.isNotBlank() && token.matches(it) }
+                ?: lwEntryName?.removePrefix("launchwrapper-of-")?.removeSuffix(".jar")
+            val lwJar: File? = if (lwEntryName != null && !lwVersion.isNullOrBlank()) {
+                val dest = File(
+                    File(File(File(libsRoot, "optifine"), "launchwrapper-of"), lwVersion),
+                    "launchwrapper-of-" + lwVersion + ".jar",
+                )
+                if (!(dest.exists() && dest.length() > 0)) {
+                    val entry = zf.getEntry(lwEntryName)
+                    if (entry != null) zf.getInputStream(entry).use { input -> copyStreaming(input, dest) }
+                }
+                dest.takeIf { it.exists() && it.length() > 0 }
+            } else null
+            Triple(lwJar, lwEntryName != null, "net/minecraft/launchwrapper/Launch.class" in names)
+        }
+        val lwJar = launchInfo.first
+        if (launchInfo.second && lwJar == null) {
+            throw ModLoaderException("OptiFine $ofVersion contains a launchwrapper jar that could not be extracted.")
+        }
+        // MC 1.12 ke bawah sudah membawa net.minecraft:launchwrapper:1.12 di
+        // version.json resmi Mojang, jadi OptiFine lama tidak perlu launchwrapper
+        // bawaan. MC lebih baru wajib punya launchwrapper-of dari installer.
+        val legacyLaunchwrapper = Regex("^1[.]([0-9]+)(?:[.].*)?$").find(safeMc)
+            ?.groupValues?.get(1)?.toIntOrNull()?.let { it <= 12 } == true
+        if (lwJar == null && !launchInfo.third && !legacyLaunchwrapper) {
+            throw ModLoaderException("OptiFine $ofVersion has no launchwrapper classes and cannot be launched.")
+        }
+        val cp = buildList {
+            if (lwJar != null) add(lwJar.absolutePath)
+            add(ofJar.absolutePath)
+        }
+        LoaderProfile(
+            loader = "optifine",
+            minecraftVersion = mcVersion,
+            loaderVersion = ofVersion,
+            mainClass = "net.minecraft.launchwrapper.Launch",
+            classpathJars = cp,
+            gameArgs = listOf("--tweakClass", "optifine.OptiFineTweaker"),
+        )
+    }
+
     /** Tulis/baca profil loader sebuah instance. */
     suspend fun saveProfile(dir: File, profile: LoaderProfile) = withContext(io) {
         dir.mkdirs()
@@ -380,6 +514,7 @@ class ModLoaderClient(
             "quilt" -> { val g = quiltGames(); check(mcVersion in g) { "Minecraft $mcVersion is not supported by the Quilt loader (meta.quiltmc.org)." } }
             "forge" -> { forgeVersionsFor(mcVersion) }
             "neoforge" -> { neoForgeVersionsFor(mcVersion) }
+            "optifine" -> { optifineVersionsFor(mcVersion) }
             else -> Unit
         }
     }

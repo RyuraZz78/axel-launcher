@@ -39,16 +39,20 @@ fun ControlPanel(
     onFeaturesChanged: (Set<OverlayFeature>) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val jumpSize = theme.layouts.firstOrNull { it.feature == OverlayFeature.JUMP }?.sizeDp ?: 76f
+    val jumpSize = theme.layouts.firstOrNull { it.feature == OverlayFeature.JUMP }?.sizeDp ?: 72f
     val opacity = theme.layouts.firstOrNull { it.feature == OverlayFeature.JUMP }?.opacity ?: 1f
     var editorOpen by remember { mutableStateOf(false) }
+    // Selalu baca tema & callback TERBARU di dalam gestur geser (mencegah posisi
+    // "macet"/mundur karena closure lama yang tertangkap pointerInput).
+    val themeState = rememberUpdatedState(theme)
+    val onThemeState = rememberUpdatedState(onThemeChanged)
 
     Column(modifier.fillMaxWidth()) {
         Text("Kustomisasi Kontrol Sentuh", style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
         Spacer(Modifier.height(4.dp))
         Text(
-            "Geser tombol untuk memindahkan posisi. Perubahan tersimpan otomatis.",
+            "Tekan & geser tombol untuk memindahkan posisi (langsung mengikuti jari). Perubahan tersimpan otomatis.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -158,14 +162,23 @@ fun ControlPanel(
                 theme = theme,
                 visibleFeatures = visibleFeatures,
                 onButton = { feature, pressed ->
-                    lastPressed = "${feature.name} ${if (pressed) "ditekan" else "dilepas"}"
+                    if (feature == OverlayFeature.JOYSTICK || feature == OverlayFeature.DPAD) {
+                        if (!pressed) lastPressed = featureLabel(feature) + " dilepas"
+                    } else {
+                        lastPressed = featureLabel(feature) + if (pressed) " ditekan" else " dilepas"
+                    }
                 },
+                onJoystick = { dx, dy ->
+                    lastPressed = "Arah: x=" + ((dx * 10).toInt() / 10f) + " y=" + ((dy * 10).toInt() / 10f)
+                },
+                onHotbarSlot = { slot -> lastPressed = "Slot hotbar " + slot + " dipilih" },
                 onMove = { feature, dx, dy ->
-                    val cur = theme.layouts.firstOrNull { it.feature == feature }
+                    val t = themeState.value
+                    val cur = t.layouts.firstOrNull { it.feature == feature }
                         ?: ControlButtonLayout(feature)
                     val nx = (cur.offsetXFraction + dx).coerceIn(-1f, 1f)
                     val ny = (cur.offsetYFraction + dy).coerceIn(-1f, 1f)
-                    onThemeChanged(theme.withLayout(cur.copy(offsetXFraction = nx, offsetYFraction = ny)))
+                    onThemeState.value(t.withLayout(cur.copy(offsetXFraction = nx, offsetYFraction = ny)))
                 },
             )
         }
@@ -222,6 +235,8 @@ private fun ControlFullscreenEditor(
         }
         var selected by remember { mutableStateOf<OverlayFeature?>(null) }
         val selLayout = selected?.let { f -> theme.layouts.firstOrNull { it.feature == f } }
+        val editorThemeState = rememberUpdatedState(theme)
+        val editorOnThemeState = rememberUpdatedState(onThemeChanged)
         Box(Modifier.fillMaxSize().background(Color(0xFF0B0F14))) {
             // Garis bantu 10% layar untuk perataan posisi.
             Canvas(Modifier.fillMaxSize()) {
@@ -241,11 +256,12 @@ private fun ControlFullscreenEditor(
                 visibleFeatures = visibleFeatures,
                 onButton = { _, _ -> },
                 onMove = { feature, dx, dy ->
-                    val cur = theme.layouts.firstOrNull { it.feature == feature }
+                    val t = editorThemeState.value
+                    val cur = t.layouts.firstOrNull { it.feature == feature }
                         ?: ControlButtonLayout(feature)
                     val nx = (cur.offsetXFraction + dx).coerceIn(-1f, 1f)
                     val ny = (cur.offsetYFraction + dy).coerceIn(-1f, 1f)
-                    onThemeChanged(theme.withLayout(cur.copy(offsetXFraction = nx, offsetYFraction = ny)))
+                    editorOnThemeState.value(t.withLayout(cur.copy(offsetXFraction = nx, offsetYFraction = ny)))
                 },
                 selectedFeature = selected,
                 onSelect = { selected = it },
@@ -317,6 +333,8 @@ private fun featureLabel(f: OverlayFeature): String = when (f) {
     OverlayFeature.JUMP -> "Jump"
     OverlayFeature.SNEAK -> "Sneak"
     OverlayFeature.SPRINT -> "Sprint"
+    OverlayFeature.ATTACK -> "Attack"
+    OverlayFeature.INTERACT -> "Interact"
     OverlayFeature.FLY -> "Fly"
     OverlayFeature.HOTBAR -> "Hotbar"
     OverlayFeature.CAMERA_GESTURE -> "Gesture Kamera"

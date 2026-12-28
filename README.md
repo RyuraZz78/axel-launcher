@@ -229,6 +229,14 @@ Ini bagian terpenting — jangan lewati sebelum menulis kode launch.
 ## 0.9.28 — Fix import MojangClient di panel Mainkan
 - Menambahkan import `MojangClient` yang hilang di `GameLaunchPanel.kt` (penyebab gagal kompilasi CI 0.9.27). Audit statis internal: import, tanda tangan fungsi, simbol JNI, dan keseimbangan kurung semua diverifikasi.
 
+## 0.9.37 — Perbaikan peluncuran, kontrol gaya Bedrock, Music scrollable, skin Steve resmi
+- **Peluncuran**: default engine diganti ke VMLauncher Pojav asli (JLI_Launch + `-cp` standar) untuk mengatasi "GAGAL: kelas utama net.minecraft.client.main.Main tidak ditemukan di classpath"; mesin Axel tetap tersedia sebagai opt-in (`AXEL_ENGINE=axel`).
+- **Overlay kontrol** mengikuti gambar referensi: joystick kotak besar di kiri, tombol ikon **Sprint (>>)**, **Attack (pedang)**, **Jump (↑)**, **Sneak (↓)**, **Interact (bidik)** di kanan, hotbar **1–9** di bawah. Joystick/d-pad kini benar-benar menggerakkan W/A/S/D, Attack = klik kiri mouse, Interact = klik kanan mouse (event mouse baru di bridge). Tombol lama (Fly, Inventory, D-Pad, dll) tetap ada dan bisa diaktifkan lewat menu Kontrol.
+- **Editor kontrol**: tombol langsung mengikuti jari saat digeser (tanpa menunggu touch slop), tidak direbut scroll, dan posisi tidak lagi "macet" karena closure tema basi.
+- **Music Player** kini bisa di-scroll seluruhnya; daftar hasil & playlist punya area gulir sendiri sehingga tetap terjangkau di layar landscape pendek.
+- **Skin Steve** bawaan diganti dengan skin resmi 64×64 sesuai gambar.
+- Catatan jujur: belum dikompilasi/diuji di perangkat.
+
 ## 0.9.36 — Bar progres unduhan di bawah layar
 - Selama unduhan Minecraft berjalan, muncul **bar progres di bagian bawah layar** (berlaku di semua tab, walau popup wizard ditutup): fase unduhan, progress bar, persentase, dan tombol **Batalkan**. Setelah selesai/gagal/dibatalkan bar tetap tampil dengan tombol **Tutup**; daftar instance otomatis diperbarui saat unduhan selesai. Bar hanya disembunyikan saat bermain (GameScreen fullscreen).
 - Catatan jujur: belum dikompilasi/diuji di perangkat.

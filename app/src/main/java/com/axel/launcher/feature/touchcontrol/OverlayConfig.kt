@@ -8,15 +8,21 @@ import kotlinx.serialization.Serializable
 /** Fitur overlay yang bisa ditampilkan/disembunyikan per tema & profil. */
 @Serializable
 enum class OverlayFeature {
-    JOYSTICK, DPAD, JUMP, SNEAK, SPRINT, FLY, HOTBAR, CAMERA_GESTURE, INVENTORY,
+    JOYSTICK, DPAD, JUMP, SNEAK, SPRINT, ATTACK, INTERACT, FLY, HOTBAR, CAMERA_GESTURE, INVENTORY,
     // Tombol tambahan yang bisa ditambahkan pengguna lewat menu Setting > Kontrol.
     CHAT, DROP, PERSPECTIVE, PAUSE;
 
     companion object {
         /** Tombol tambahan (awalnya belum tampil sampai pengguna menambahkannya). */
         val extraButtons: Set<OverlayFeature> = setOf(CHAT, DROP, PERSPECTIVE, PAUSE)
-        /** Fitur yang tampil secara default: semua kecuali gesture kamera & tombol tambahan. */
-        val defaultVisible: Set<OverlayFeature> = entries.toSet() - CAMERA_GESTURE - extraButtons
+        /**
+         * Fitur yang tampil secara default: tata letak gaya Bedrock seperti gambar
+         * referensi — joystick besar di kiri, Sprint/Attack di tengah-kanan,
+         * Jump/Sneak/Interact di kanan, Hotbar 1–9 di bawah. D-Pad & gesture
+         * kamera tetap tersedia lewat menu Kontrol tetapi tidak tampil default.
+         */
+        val defaultVisible: Set<OverlayFeature> =
+            entries.toSet() - CAMERA_GESTURE - DPAD - extraButtons
     }
 }
 
@@ -55,19 +61,25 @@ data class OverlayTheme(
 
     companion object {
         fun defaultLayout(): List<ControlButtonLayout> = listOf(
-            ControlButtonLayout(OverlayFeature.JOYSTICK, -0.38f, 0.30f, 120f),
-            ControlButtonLayout(OverlayFeature.JUMP, 0.36f, 0.18f, 76f),
-            ControlButtonLayout(OverlayFeature.SNEAK, 0.36f, 0.36f, 64f),
-            ControlButtonLayout(OverlayFeature.SPRINT, 0.20f, 0.30f, 64f),
-            ControlButtonLayout(OverlayFeature.FLY, 0.44f, 0.05f, 56f),
-            ControlButtonLayout(OverlayFeature.INVENTORY, -0.44f, -0.30f, 56f),
+            // Gaya referensi Bedrock: joystick besar kiri-bawah.
+            ControlButtonLayout(OverlayFeature.JOYSTICK, -0.68f, 0.16f, 160f),
+            // Kolom tengah-kanan: Sprint (>>) di atas, Attack (pedang) di bawah.
+            ControlButtonLayout(OverlayFeature.SPRINT, 0.43f, -0.30f, 66f),
+            ControlButtonLayout(OverlayFeature.ATTACK, 0.43f, 0.52f, 66f),
+            // Kolom kanan: Jump (↑), Sneak (↓), Interact (bidik).
+            ControlButtonLayout(OverlayFeature.JUMP, 0.84f, -0.78f, 72f),
+            ControlButtonLayout(OverlayFeature.SNEAK, 0.84f, -0.10f, 72f),
+            ControlButtonLayout(OverlayFeature.INTERACT, 0.84f, 0.62f, 72f),
+            // Fitur lama yang tetap tersedia.
+            ControlButtonLayout(OverlayFeature.FLY, 0.20f, -0.82f, 56f),
+            ControlButtonLayout(OverlayFeature.INVENTORY, -0.68f, -0.70f, 60f),
             ControlButtonLayout(OverlayFeature.HOTBAR, 0f, 0.42f, 52f),
-            ControlButtonLayout(OverlayFeature.DPAD, -0.38f, 0.05f, 96f),
+            ControlButtonLayout(OverlayFeature.DPAD, -0.68f, 0.16f, 140f),
             ControlButtonLayout(OverlayFeature.CAMERA_GESTURE, 0f, 0f, 48f, 0.6f),
-            ControlButtonLayout(OverlayFeature.CHAT, 0.44f, -0.30f, 52f),
-            ControlButtonLayout(OverlayFeature.DROP, 0.44f, 0.30f, 52f),
-            ControlButtonLayout(OverlayFeature.PERSPECTIVE, -0.44f, 0.05f, 52f),
-            ControlButtonLayout(OverlayFeature.PAUSE, -0.44f, -0.45f, 48f),
+            ControlButtonLayout(OverlayFeature.CHAT, -0.35f, -0.85f, 52f),
+            ControlButtonLayout(OverlayFeature.DROP, -0.15f, -0.85f, 52f),
+            ControlButtonLayout(OverlayFeature.PERSPECTIVE, 0.72f, -0.85f, 52f),
+            ControlButtonLayout(OverlayFeature.PAUSE, 0.97f, -0.85f, 48f),
         )
 
         /** Nebula — ungu/biru galaksi, glow lembut, blur aktif. */

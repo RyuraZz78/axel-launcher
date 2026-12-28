@@ -375,6 +375,12 @@ static void sendInput(int eventType, float a, float b, float c) {
         case 6: // SCROLL: a = xoffset, b = yoffset
             if (in->sendScroll) in->sendScroll((jdouble) a, (jdouble) b);
             break;
+        case 7: // MOUSE_DOWN: a = tombol (0 kiri, 1 kanan)
+            if (in->sendMouseButton) in->sendMouseButton((jint) a, GLFW_PRESS, 0);
+            break;
+        case 8: // MOUSE_UP: a = tombol (0 kiri, 1 kanan)
+            if (in->sendMouseButton) in->sendMouseButton((jint) a, GLFW_RELEASE, 0);
+            break;
         default:
             break;
     }
@@ -1013,9 +1019,9 @@ static void runAxelLaunch(LaunchJob *job) {
 
 static void *gameThread(void *arg) {
     LaunchJob *job = (LaunchJob *) arg;
-    // Mesin Axel (JNI_CreateJavaVM) adalah jalur utama; AXEL_ENGINE=pojav atau
-    // ketiadaan VMLauncher memilih jalur yang sesuai. runAxelLaunch sendiri
-    // otomatis jatuh ke VMLauncher Pojav bila pembuatan JVM gagal.
+    // AXEL_ENGINE=pojav = jalur utama VMLauncher Pojav (JLI_Launch, -cp standar);
+    // bila tidak diset, mesin Axel (JNI_CreateJavaVM) dipakai dan otomatis jatuh
+    // ke VMLauncher Pojav bila pembuatan JVM gagal.
     bool forcePojav = false;
     for (auto &e : job->envVec) {
         if (e == "AXEL_ENGINE=pojav") forcePojav = true;

@@ -999,7 +999,9 @@ private fun MusicPanel(controller: MusicPlayerController) {
     val state by controller.state.collectAsStateWithLifecycle()
     var query by remember { mutableStateOf(state.query) }
 
-    Column(Modifier.fillMaxSize()) {
+    // Seluruh panel bisa di-scroll (layar landscape pendek): kartu kontrol di atas,
+    // lalu daftar hasil & playlist dengan tinggi tetap yang masing-masing bisa digulir.
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 10.dp)) {
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(18.dp),
@@ -1107,7 +1109,7 @@ private fun MusicPanel(controller: MusicPlayerController) {
             }
         }
         Spacer(Modifier.height(8.dp))
-        Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().height(360.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             // ── Hasil pencarian YouTube Music ──
             Card(
                 modifier = Modifier.weight(1.1f).fillMaxHeight(),
@@ -1126,7 +1128,7 @@ private fun MusicPanel(controller: MusicPlayerController) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     } else {
-                        LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        LazyColumn(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             itemsIndexed(state.results, key = { idx, tr -> "r:" + idx + ":" + tr.videoId }) { _, track ->
                                 val inPlaylist = state.tracks.any { it.videoId == track.videoId }
                                 Row(
@@ -1172,7 +1174,7 @@ private fun MusicPanel(controller: MusicPlayerController) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     } else {
-                        LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        LazyColumn(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             itemsIndexed(state.tracks, key = { idx, tr -> "p:" + idx + ":" + tr.videoId }) { idx, track ->
                                 val active = idx == state.currentIndex
                                 Row(

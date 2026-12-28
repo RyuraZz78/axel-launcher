@@ -11,7 +11,7 @@ versi, atau keputusan teknis penting.**
   Kotlin + Jetpack Compose. Gaya PojavLauncher, tanpa root, semua perubahan bisa
   dibalik (tidak mengubah file sistem).
 - **Target pengguna**: HP Android 10+ (minSdk 26, targetSdk 28, compileSdk 35).
-- **Versi saat ini**: `0.9.36` (versionCode 47) — lihat `app/build.gradle.kts`.
+- **Versi saat ini**: `0.9.37` (versionCode 48) — lihat `app/build.gradle.kts`.
 - **Penyimpanan**: file Minecraft + instance disimpan di `Android/data`
   (`getExternalFilesDir(null)`), fallback `filesDir`; runtime JRE/.so tetap di
   `filesDir/runtime` (alasan dlopen). Migrasi sekali jalan dari `filesDir` lama
@@ -147,7 +147,8 @@ Lokasi data runtime: `filesDir/runtime/` (`jre17/`, `lwjgl-bridge/`,
    - env `AXEL_*` (kontrak dengan C++): `AXEL_RUNTIME_ROOT`, `AXEL_JVM_HOME`,
      `AXEL_LIB_DIR`, `AXEL_CLASSPATH`, `AXEL_MAIN_CLASS`, `AXEL_GAME_ARGS`
      (baris dipisah `\n`), `AXEL_GAME_DIR`, `AXEL_WINDOW_WIDTH/HEIGHT`,
-     `AXEL_ENGINE=axel` ("pojav" = paksa jalur cadangan VMLauncher).
+     `AXEL_ENGINE=pojav` (default v0.9.37: jalur utama VMLauncher Pojav/JLI_Launch;
+     "axel" = mesin Axel JNI_CreateJavaVM opsional, gagal menemukan kelas utama di perangkat).
    - env proses Pojav: `JAVA_HOME`, `HOME`, `TMPDIR`, `LD_LIBRARY_PATH`,
      `LIBGL_MIPMAP/NOERROR/NOINTOVLHACK/NORMALIZE`, `LIBGL_ES` (2 untuk
      opengles2, selain itu 3), `FORCE_VSYNC=false`, `POJAV_RENDERER` dari Setting
@@ -367,6 +368,8 @@ Lokasi data runtime: `filesDir/runtime/` (`jre17/`, `lwjgl-bridge/`,
 - 0.9.21/32: bundel JRE17 juga — assets/pojav-runtime/jre17/ (universal.tar.xz + bin-arm64.tar.xz dari components/jre-new Pojav, Java 17.0.14). installBundledRuntime kini mengekstrak JRE17 ke runtime/jre17 DAN JRE21 ke runtime/jre21 (marker .bundled-pojav-v2), plus helper isJre17Installed; RuntimeManager memilih JRE17 untuk MC yang butuh ≤17 dan JRE21 untuk ≥21. Cek kurung stripper: seimbang.
 
 - 0.9.22/33: fix compile CI 0.9.21 — jre17Dir (tidak ada) diganti jreDir pada ekstraksi JRE17 bawaan.
+
+- 0.9.37/48: perbaikan peluncuran + overlay kontrol gaya Bedrock + Music Player scrollable + skin Steve resmi — `RuntimeManager` default `AXEL_ENGINE=pojav` (VMLauncher Pojav/JLI_Launch sebagai jalur utama; mesin Axel tetap opsional lewat `axel`); `axel_bridge.cpp` sendInput case 7/8 = MOUSE_DOWN/MOUSE_UP (a=0 kiri/1 kanan) + `NativeBridge.InputEvent.MOUSE_DOWN/MOUSE_UP`. `OverlayFeature` menambah `ATTACK` & `INTERACT`; `OverlayTheme.defaultLayout()` disusun ulang (joystick besar kiri, Sprint/Attack tengah-kanan, Jump/Sneak/Interact kanan, Hotbar 1–9 bawah; DPAD & gesture kamera tetap ada tapi default tersembunyi); `ControlPrefs` migrasi `layoutVersion`/`featuresVersion`=2 (reset tata letak lama, tambah tombol baru ke fitur pengguna lama). `TouchOverlay` digambar ulang: ikon Canvas (chevron Sprint, pedang Attack, panah Jump/Sneak, bidik Interact, peti Inventory, dll), joystick kotak dengan knob mengikuti jari, d-pad arah, hotbar slot aktif putih; mode editor memakai `awaitEachGesture`+konsumi pointer (mulai geser segera tanpa slop, update real-time) dan `rememberUpdatedState` di `ControlPanel`/editor agar closure tema tidak basi (penyebab tombol susah digeser). `GameScreen`: joystick/d-pad → KEY W/A/S/D, Attack → mouse kiri, Interact → mouse kanan, hotbar → key 1–9 (49..57); fallback `else -> 32` dihapus. `MusicPanel` dibungkus `verticalScroll` + daftar hasil/playlist tinggi tetap 360dp dengan `LazyColumn` weight. `assets/skins/steve.png` diganti skin Steve resmi 64x64 unggahan pengguna; UV `skinTexRect` diverifikasi sesuai layout skin. Cek statis kurung/string; BELUM dikompilasi/diuji di perangkat.
 
 - 0.9.36/47: bar progres unduhan di bagian bawah layar launcher (`DownloadBottomBar` di MainActivity, di luar konten tab sehingga tampil di semua tab selama unduhan berjalan; menampilkan judul/fase, progress bar + persen, tombol Batalkan saat berjalan, dan tombol Tutup saat selesai/gagal/batal; `vm.refresh()` otomatis saat unduhan selesai; tersembunyi saat GameScreen fullscreen). Cek statis kurung; BELUM dikompilasi/diuji di perangkat.
 

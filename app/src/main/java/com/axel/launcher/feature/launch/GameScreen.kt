@@ -184,28 +184,70 @@ private fun GameScreenBody(
                 },
         )
 
+        // Arah gerak aktif dari joystick/d-pad (keycode GLFW: W A S D).
+        val moveKeys = remember { mutableSetOf<Int>() }
+        fun updateMoveKeys(dx: Float, dy: Float) {
+            val desired = mutableSetOf<Int>()
+            if (dx < -0.35f) desired += 65   // A
+            if (dx > 0.35f) desired += 68    // D
+            if (dy < -0.35f) desired += 87   // W
+            if (dy > 0.35f) desired += 83    // S
+            (moveKeys - desired).forEach { code ->
+                NativeBridge.sendInput(NativeBridge.InputEvent.KEY_UP, code.toFloat(), 0f, 0f)
+            }
+            (desired - moveKeys).forEach { code ->
+                NativeBridge.sendInput(NativeBridge.InputEvent.KEY_DOWN, code.toFloat(), 0f, 0f)
+            }
+            moveKeys.clear()
+            moveKeys.addAll(desired)
+        }
+
         // Overlay sentuh aktif — event diteruskan ke bridge, BUKAN hilang.
         TouchOverlay(
             theme = theme,
             visibleFeatures = visibleFeatures,
             onButton = { feature, pressed ->
-                // Keycode GLFW (dipakai LWJGL/Pojav): SPACE, LEFT_SHIFT, LEFT_CONTROL, E, 1.
-                val code = when (feature) {
-                    OverlayFeature.JUMP -> 32
-                    OverlayFeature.SNEAK -> 340
-                    OverlayFeature.SPRINT -> 341
-                    OverlayFeature.INVENTORY -> 69
-                    OverlayFeature.HOTBAR -> 49
-                    OverlayFeature.CHAT -> 84      // T
-                    OverlayFeature.DROP -> 81      // Q
-                    OverlayFeature.PAUSE -> 256    // ESC
-                    OverlayFeature.PERSPECTIVE -> 294 // F5
-                    else -> 32
+                when (feature) {
+                    // Gerak & hotbar ditangani lewat onJoystick/onHotbarSlot.
+                    OverlayFeature.JOYSTICK, OverlayFeature.DPAD, OverlayFeature.HOTBAR,
+                    OverlayFeature.CAMERA_GESTURE -> Unit
+                    OverlayFeature.ATTACK -> NativeBridge.sendInput(
+                        if (pressed) NativeBridge.InputEvent.MOUSE_DOWN else NativeBridge.InputEvent.MOUSE_UP,
+                        0f, 0f, 0f, // tombol kiri mouse
+                    )
+                    OverlayFeature.INTERACT -> NativeBridge.sendInput(
+                        if (pressed) NativeBridge.InputEvent.MOUSE_DOWN else NativeBridge.InputEvent.MOUSE_UP,
+                        1f, 0f, 0f, // tombol kanan mouse
+                    )
+                    else -> {
+                        // Keycode GLFW (dipakai LWJGL/Pojav).
+                        val code: Int? = when (feature) {
+                            OverlayFeature.JUMP -> 32        // Space
+                            OverlayFeature.SNEAK -> 340      // Left Shift
+                            OverlayFeature.SPRINT -> 341     // Left Control
+                            OverlayFeature.FLY -> 32         // Space (lompat ganda untuk terbang)
+                            OverlayFeature.INVENTORY -> 69   // E
+                            OverlayFeature.CHAT -> 84        // T
+                            OverlayFeature.DROP -> 81        // Q
+                            OverlayFeature.PAUSE -> 256      // Esc
+                            OverlayFeature.PERSPECTIVE -> 294 // F5
+                            else -> null
+                        }
+                        if (code != null) {
+                            NativeBridge.sendInput(
+                                if (pressed) NativeBridge.InputEvent.KEY_DOWN else NativeBridge.InputEvent.KEY_UP,
+                                code.toFloat(), 0f, 0f,
+                            )
+                        }
+                    }
                 }
-                NativeBridge.sendInput(
-                    if (pressed) NativeBridge.InputEvent.KEY_DOWN else NativeBridge.InputEvent.KEY_UP,
-                    code.toFloat(), 0f, 0f,
-                )
+            },
+            onJoystick = { dx, dy -> updateMoveKeys(dx, dy) },
+            onHotbarSlot = { slot ->
+                // Slot 1..9 = keycode GLFW 49..57 (tekan lalu lepas).
+                val code = 48 + slot.coerceIn(1, 9)
+                NativeBridge.sendInput(NativeBridge.InputEvent.KEY_DOWN, code.toFloat(), 0f, 0f)
+                NativeBridge.sendInput(NativeBridge.InputEvent.KEY_UP, code.toFloat(), 0f, 0f)
             },
         )
 

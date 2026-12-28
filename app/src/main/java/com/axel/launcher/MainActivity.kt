@@ -55,6 +55,7 @@ import com.axel.launcher.feature.instance.CreateInstanceWizard
 import com.axel.launcher.feature.instance.ManageInstanceCard
 import com.axel.launcher.feature.launch.GameLaunchPanel
 import com.axel.launcher.feature.launch.GameScreen
+import com.axel.launcher.feature.modrinth.ModBrowserPanel
 import com.axel.launcher.feature.music.MusicPlayerController
 import com.axel.launcher.feature.settings.GameSettings
 import com.axel.launcher.feature.settings.LaunchSettings
@@ -98,6 +99,7 @@ private data class ActiveGame(
 private enum class MainTab(val label: String) {
     INSTANCE("Instance"),
     MUSIC("Music"),
+    MOD("Mod"),
     CONTROLS("Kontrol"),
     ABOUT("About"),
     SETTINGS("Setting"),
@@ -125,6 +127,12 @@ private fun RailIcon(tab: MainTab, active: Boolean) {
             // Music: not balok
             MainTab.MUSIC -> {
                 rect(0.28f, 0.52f, 0.18f, 0.30f, fill = true); line(0.46f, 0.58f, 0.46f, 0.24f); rect(0.46f, 0.24f, 0.28f, 0.14f, fill = true)
+            }
+            // Mod: kotak dengan tanda plus (mod = tambahan)
+            MainTab.MOD -> {
+                rect(0.24f, 0.24f, 0.52f, 0.52f)
+                line(0.50f, 0.36f, 0.50f, 0.64f)
+                line(0.36f, 0.50f, 0.64f, 0.50f)
             }
             // Kontrol: d-pad + tombol
             MainTab.CONTROLS -> {
@@ -307,8 +315,8 @@ private fun AxelAppRoot(app: AxelApplication) {
                     Modifier.weight(1f).verticalScroll(rememberScrollState()),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    // Sidebar: Instance, Music, Kontrol (Mainkan dihapus; Setting di kanan atas).
-                    listOf(MainTab.MUSIC, MainTab.CONTROLS).forEach { t ->
+                    // Sidebar: Instance, Music, Mod, Kontrol (Mainkan dihapus; Setting di kanan atas).
+                    listOf(MainTab.MUSIC, MainTab.MOD, MainTab.CONTROLS).forEach { t ->
                         RailButton(t, selected = tab == t) { tab = t }
                         Spacer(Modifier.height(6.dp))
                     }
@@ -395,6 +403,7 @@ private fun AxelAppRoot(app: AxelApplication) {
                             when (tab) {
                                 MainTab.INSTANCE -> "Instance Minecraft Java"
                                 MainTab.MUSIC -> "Music Player"
+                                MainTab.MOD -> "Mod Minecraft"
                                 MainTab.CONTROLS -> "Kontrol Sentuh"
                                 MainTab.ABOUT -> "About"
                                 MainTab.SETTINGS -> "Setting"
@@ -467,6 +476,12 @@ private fun AxelAppRoot(app: AxelApplication) {
                                 }
                             }
                             MainTab.MUSIC -> MusicPanel(musicController)
+                            MainTab.MOD -> ModBrowserPanel(
+                                modrinth = app.modrinthClient,
+                                instances = state.instances,
+                                repo = app.instanceRepository,
+                                onModsChanged = { vm.refresh() },
+                            )
                             MainTab.CONTROLS -> ControlSettingsPanel(
                                 theme = overlayTheme,
                                 features = overlayFeatures,

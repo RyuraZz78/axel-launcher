@@ -229,6 +229,13 @@ Ini bagian terpenting — jangan lewati sebelum menulis kode launch.
 ## 0.9.28 — Fix import MojangClient di panel Mainkan
 - Menambahkan import `MojangClient` yang hilang di `GameLaunchPanel.kt` (penyebab gagal kompilasi CI 0.9.27). Audit statis internal: import, tanda tangan fungsi, simbol JNI, dan keseimbangan kurung semua diverifikasi.
 
+## 0.9.42 — Sidebar Mod: cari & unduh mod + dependensi
+- **Tab Mod di sidebar** (ikon kotak-plus): cari mod di Modrinth, pilih instance tujuan (Fabric/Quilt/Forge/NeoForge; instance Vanilla ditolak dengan pesan jujur), lalu unduh mod beserta **dependensi wajib** yang cocok dengan versi Minecraft + loader instance.
+- **Resolusi dependensi**: dependensi `required` ditelusuri rekursif (dikunci `version_id` bila kompatibel, fallback versi kompatibel terbaru), duplikat/siklus dicegah, dependensi opsional tidak diunduh otomatis dan dilaporkan, dependensi tanpa versi cocok dicatat sebagai peringatan.
+- **Seluruh panel bisa di-scroll** (satu `LazyColumn`): pemilih instance, pencarian (hasil difilter sesuai versi MC + loader), daftar unduhan dengan progres per file + tombol Batalkan, hasil pencarian, dan daftar mod terpasang di instance terpilih.
+- File diunduh streaming + verifikasi SHA-1 ke `game/mods` instance (file .part dipertahankan saat batal, file identik yang sudah ada dilewati), lalu jumlah mod instance di-refresh.
+- Catatan jujur: perubahan lolos cek statis, **belum dikompilasi/diuji di perangkat**; sumber Modrinth tidak resmi dan butuh internet.
+
 ## 0.9.41 — Perbaikan game force close (keluar sendiri)
 - **Penyebab utama**: library peluncur Pojav memanggil prosedur keluar (`nominal_exit`) saat JVM berhenti/abort, tetapi data yang dibutuhkannya (`setupExitMethod` + kelas `ExitActivity`) belum pernah dipasang oleh Axel, sehingga aplikasi langsung tertutup tanpa pesan.
 - **Perbaikan**: kelas stub `net.kdt.pojavlaunch.ExitActivity` (mencatat kode keluar ke logcat `AxelExit` + `filesDir/logs/axel-exit.txt`), exit trap + exit hook Pojav (`libbytehook.so`/`libexithook.so`) dipasang sebelum JVM, renderer GL/OpenAL di-preload seperti Pojav, ukuran jendela awal dikirim ke bridge, argumen & environment peluncuran dilengkapi (locale, timezone, path Minecraft/akun, `resolv.conf`, env Mesa/zink, PATH), `client.jar` diletakkan di belakang library seperti Pojav, `archLib` mengikuti JVM yang dipakai, dan `options.txt` kini ditulis `fullscreen:off` + `overrideWidth/overrideHeight` sesuai Setting.

@@ -19,10 +19,36 @@ import java.security.MessageDigest
     val description: String = "", val icon_url: String? = null, val downloads: Long = 0)
 @Serializable data class ModSearchResponse(val hits: List<ModSearchHit> = emptyList(), val total_hits: Int = 0)
 @Serializable data class ModFile(val filename: String, val url: String, val size: Long = 0,
-    val hashes: Map<String, String> = emptyMap())
-@Serializable data class ModVersion(val id: String, val name: String = "", val version_number: String = "",
-    val game_versions: List<String> = emptyList(), val loaders: List<String> = emptyList(),
-    val files: List<ModFile> = emptyList())
+    val hashes: Map<String, String> = emptyMap(), val primary: Boolean = false)
+@Serializable data class ModDependency(val version_id: String? = null,
+    val project_id: String? = null, val dependency_type: String? = null)
+@Serializable data class ModVersion(val id: String, val project_id: String? = null, val name: String = "",
+    val version_number: String = "", val game_versions: List<String> = emptyList(),
+    val loaders: List<String> = emptyList(), val files: List<ModFile> = emptyList(),
+    val dependencies: List<ModDependency> = emptyList())
+@Serializable data class ModProject(val id: String, val slug: String = "", val title: String = "",
+    val description: String = "", val icon_url: String? = null, val project_type: String = "",
+    val downloads: Long = 0)
+
+/** Satu file mod yang siap diunduh (mod utama atau dependensi wajib). */
+data class ResolvedModFile(
+    val projectId: String,
+    val title: String,
+    val versionId: String,
+    val versionNumber: String,
+    val file: ModFile,
+    val iconUrl: String? = null,
+)
+
+/** Rencana unduh: mod utama + dependensi wajib yang kompatibel + catatan jujur. */
+data class ModInstallPlan(
+    val main: ResolvedModFile,
+    val dependencies: List<ResolvedModFile>,
+    val skippedOptional: List<String>,
+    val warnings: List<String>,
+) {
+    val all: List<ResolvedModFile> get() = listOf(main) + dependencies
+}
 
 /**
  * Klien Modrinth API v2.
@@ -79,6 +105,127 @@ class ModrinthClient(
             ?: versions.first().files.firstOrNull()
             ?: error("Versi modpack tidak punya file unduhan")
         downloadTo(file, File(destDir, file.filename), onProgress)
+    }
+
+    /** Detail satu project Modrinth (judul, ikon, deskripsi). */
+    suspend fun project(id: String): ModProject = withContext(io) {
+        val url = "https://api.modrinth.com/v2/project/" + URLEncoder.encode(id, "UTF-8")
+        val req = Request.Builder().url(url).header("User-Agent", userAgent).get().build()
+        http.newCall(req).execute().use { resp ->
+            check(resp.isSuccessful) { "Modrinth project HTTP ${resp.code}" }
+            json.decodeFromString<ModProject>(resp.body?.string() ?: error("Body kosong"))
+        }
+    }
+
+    /** Versi tertentu berdasarkan ID (dependensi yang dikunci ke version_id). */
+    suspend fun versionById(versionId: String): ModVersion = withContext(io) {
+        val url = "https://api.modrinth.com/v2/version/" + URLEncoder.encode(versionId, "UTF-8")
+        val req = Request.Builder().url(url).header("User-Agent", userAgent).get().build()
+        http.newCall(req).execute().use { resp ->
+            check(resp.isSuccessful) { "Modrinth version HTTP ${resp.code}" }
+            json.decodeFromString<ModVersion>(resp.body?.string() ?: error("Body kosong"))
+        }
+    }
+
+    /**
+     * Susun rencana unduh mod [projectId] beserta dependensi WAJIB-nya untuk
+     * instance [mcVersion] + [loader] (fabric/quilt/forge/neoforge).
+     * - Dependensi opsional tidak diunduh otomatis (dicatat di skippedOptional).
+     * - Siklus & duplikat dicegah lewat visited project id.
+     * - Dependensi tanpa versi kompatibel dicatat di warnings tanpa menggagalkan
+     *   mod utama, sehingga pengguna tahu apa yang kurang.
+     */
+    suspend fun resolveModInstall(
+        projectId: String,
+        mcVersion: String,
+        loader: String,
+        projectTitle: String = "",
+        projectIcon: String? = null,
+    ): ModInstallPlan = withContext(io) {
+        val titles = mutableMapOf<String, String>()
+        val icons = mutableMapOf<String, String?>()
+        if (projectTitle.isNotBlank()) titles[projectId] = projectTitle
+        icons[projectId] = projectIcon
+
+        suspend fun infoFor(pid: String): Pair<String, String?> {
+            if (titles.containsKey(pid)) return (titles[pid] ?: pid) to icons[pid]
+            runCatching { project(pid) }.onSuccess { p ->
+                titles[pid] = p.title.ifBlank { pid }
+                icons[pid] = p.icon_url
+            }
+            return (titles[pid] ?: pid) to icons[pid]
+        }
+
+        fun compatibleWith(v: ModVersion): Boolean =
+            (v.game_versions.isEmpty() || v.game_versions.contains(mcVersion)) &&
+                (v.loaders.isEmpty() || v.loaders.any { it.equals(loader, ignoreCase = true) })
+
+        suspend fun versionFor(pid: String, pinnedVersionId: String?): ModVersion? {
+            if (!pinnedVersionId.isNullOrBlank()) {
+                val pinned = runCatching { versionById(pinnedVersionId) }.getOrNull()
+                if (pinned != null && compatibleWith(pinned)) return pinned
+            }
+            return compatibleVersions(pid, mcVersion, loader).firstOrNull()
+        }
+
+        fun pickFile(v: ModVersion): ModFile? {
+            val jars = v.files.filter { it.filename.endsWith(".jar", ignoreCase = true) }
+            return jars.firstOrNull { it.primary } ?: jars.firstOrNull()
+                ?: v.files.firstOrNull { it.primary } ?: v.files.firstOrNull()
+        }
+
+        val mainVersion = compatibleVersions(projectId, mcVersion, loader).firstOrNull()
+            ?: error("Tidak ada versi mod yang cocok untuk Minecraft $mcVersion + $loader")
+        val mainFile = pickFile(mainVersion) ?: error("Versi mod tidak punya file unduhan")
+        val mainInfo = infoFor(projectId)
+        val main = ResolvedModFile(projectId, mainInfo.first, mainVersion.id,
+            mainVersion.version_number, mainFile, mainInfo.second)
+
+        val deps = mutableListOf<ResolvedModFile>()
+        val warnings = mutableListOf<String>()
+        val optional = mutableListOf<String>()
+        val visited = mutableSetOf(projectId)
+        val queue = ArrayDeque<Pair<ModVersion, Int>>()
+        queue.add(mainVersion to 0)
+
+        while (queue.isNotEmpty()) {
+            val (ver, depth) = queue.removeFirst()
+            for (d in ver.dependencies) {
+                val type = (d.dependency_type ?: "required").lowercase()
+                var pid = d.project_id
+                if (pid.isNullOrBlank() && !d.version_id.isNullOrBlank()) {
+                    pid = runCatching { versionById(d.version_id!!).project_id }.getOrNull()
+                }
+                val info: Pair<String, String?> =
+                    if (!pid.isNullOrBlank()) infoFor(pid) else Pair(d.version_id ?: "?", null)
+                val title = info.first
+                if (type == "optional") { optional += title; continue }
+                if (type != "required") continue // embedded/incompatible tidak diunduh terpisah
+                if (pid.isNullOrBlank()) {
+                    warnings += "Dependensi $title tidak punya project_id"; continue
+                }
+                if (!visited.add(pid)) continue
+                if (deps.size >= 40) {
+                    warnings += "Batas dependensi (40) tercapai — sisanya tidak diunduh"; break
+                }
+                if (depth >= 6) {
+                    warnings += "Dependensi $title terlalu dalam — tidak diunduh"; continue
+                }
+                val v = versionFor(pid, d.version_id)
+                if (v == null) {
+                    warnings += "Dependensi $title tidak punya versi untuk MC $mcVersion + $loader"
+                    continue
+                }
+                val f = pickFile(v)
+                if (f == null) {
+                    warnings += "Dependensi $title tidak punya file unduhan"; continue
+                }
+                deps += ResolvedModFile(pid, title, v.id, v.version_number, f, info.second)
+                queue.add(v to (depth + 1))
+            }
+        }
+
+        ModInstallPlan(main, deps, optional.distinct(), warnings)
     }
 
     /** Versi yang cocok dengan game version + loader instance aktif. */

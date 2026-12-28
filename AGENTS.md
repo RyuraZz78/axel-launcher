@@ -11,7 +11,7 @@ versi, atau keputusan teknis penting.**
   Kotlin + Jetpack Compose. Gaya PojavLauncher, tanpa root, semua perubahan bisa
   dibalik (tidak mengubah file sistem).
 - **Target pengguna**: HP Android 10+ (minSdk 26, targetSdk 28, compileSdk 35).
-- **Versi saat ini**: `0.9.41` (versionCode 52) — lihat `app/build.gradle.kts`.
+- **Versi saat ini**: `0.9.42` (versionCode 53) — lihat `app/build.gradle.kts`.
 - **Penyimpanan**: file Minecraft + instance disimpan di `Android/data`
   (`getExternalFilesDir(null)`), fallback `filesDir`; runtime JRE/.so tetap di
   `filesDir/runtime` (alasan dlopen). Migrasi sekali jalan dari `filesDir` lama
@@ -81,7 +81,11 @@ app/src/main/java/com/axel/launcher/
                                      (foreground service + notifikasi progres)
   feature/minecraft/*                MojangClient (API resmi Mojang, streaming, SHA-1),
                                      (dihapus 0.9.5 — kini wizard instance)
-  feature/modrinth/*                 ModrinthClient (API v2), DownloadQueue
+  feature/modrinth/*                 ModrinthClient (API v2: search, project, versions,
+                                     resolveModInstall = mod + dependensi wajib),
+                                     ModBrowserPanel (tab sidebar Mod: cari, pilih
+                                     instance, unduh mod + dependensi, bisa di-scroll),
+                                     DownloadQueue
   feature/music/*                    YtMusicRepository (NewPipeExtractor: cari YT Music +
                                      resolve stream audio), MusicPlayerController (ExoPlayer,
                                      playlist YT Music tersimpan), MusicStreamResolver (stub
@@ -386,6 +390,8 @@ Lokasi data runtime: `filesDir/runtime/` (`jre17/`, `lwjgl-bridge/`,
 - 0.9.21/32: bundel JRE17 juga — assets/pojav-runtime/jre17/ (universal.tar.xz + bin-arm64.tar.xz dari components/jre-new Pojav, Java 17.0.14). installBundledRuntime kini mengekstrak JRE17 ke runtime/jre17 DAN JRE21 ke runtime/jre21 (marker .bundled-pojav-v2), plus helper isJre17Installed; RuntimeManager memilih JRE17 untuk MC yang butuh ≤17 dan JRE21 untuk ≥21. Cek kurung stripper: seimbang.
 
 - 0.9.22/33: fix compile CI 0.9.21 — jre17Dir (tidak ada) diganti jreDir pada ekstraksi JRE17 bawaan.
+
+- 0.9.42/53: tab `Mod` di sidebar (MainTab.MOD + ikon kotak-plus + ModBrowserPanel) untuk mencari mod di Modrinth (facets project_type:mod + versions + kategori loader instance), memilih instance tujuan (dropdown; instance Vanilla ditolak dengan pesan jujur), dan mengunduh mod beserta dependensi WAJIB: `ModrinthClient.resolveModInstall` mengambil versi terbaru yang cocok (game_versions + loaders), menelusuri `dependencies` (version_id dikunci/diperiksa kompatibilitas, fallback ke versi kompatibel terbaru; project_id dicari dari versionById bila kosong), mencegah siklus/duplikat (visited + batas 40 dependensi/kedalaman 6), mencatat dependensi opsional yang tidak diunduh otomatis + peringatan dependensi tanpa versi cocok. `ModBrowserPanel` berupa SATU LazyColumn scrollable berisi pemilih instance, pencarian, daftar unduhan (progress per file via StateFlow, bisa dibatalkan, file .part dipertahankan, skip bila file dengan ukuran sama sudah ada, nama file disanitasi + wajib .jar), hasil pencarian (ikon Coil, deskripsi, jumlah unduhan), dan daftar mod terpasang di instance terpilih (`InstanceRepository.listMods`). Setelah unduhan selesai: `refreshModCount` + `vm.refresh()`. DTO ModVersion ditambah project_id/dependencies, ModFile.primary; ModProject + project()/versionById(). Cek statis kurung/string; BELUM dikompilasi/diuji di perangkat.
 
 - 0.9.41/52: perbaikan game force close (keluar sendiri) — akar masalah: biner Pojav `libpojavexec.so` memanggil `nominal_exit` (dipicu SIGABRT/exit JVM/game) yang me-dereference `exitTrap_jvm` NULL bila `setupExitMethod` tidak pernah dipanggil → SIGSEGV/force close. Perbaikan: (1) kelas stub `net/kdt/pojavlaunch/ExitActivity.java` (getAppContext + showExitMessage(Context,IZ)V mencatat ke logcat `AxelExit` + `filesDir/logs/axel-exit.txt`), di-init di `AxelApplication`, keep rule ProGuard `net.kdt.pojavlaunch.**`; (2) `axel_bridge.cpp`: `ensurePojavRegistered` memanggil `JREUtils_setupExitMethod`, `installExitHooks` memuat `libbytehook.so` + `libexithook.so` lalu `initializeHooks`, preload GLOBAL renderer (`libgl4es_114.so`/`libOSMesa.so`) sebelum JVM, preload `libopenal.so`, `critical_send_screen_size` sebelum `setupBridgeWindow`, status engine jujur + fallback ke mesin Axel bila bridge Pojav tidak ada; (3) `RuntimeManager.buildLaunchSpec`: `archLib` mengikuti JVM terpilih, `-Dorg.lwjgl.opengl.libname` ikut renderer, `client.jar` di belakang library Mojang (urutan Pojav), `listOfNotNull` untuk path, args `-Duser.language`/`-Duser.timezone`/`-Dpojav.path.minecraft`/`-Dpojav.path.private.account`/`-Dext.net.resolvPath` (+ tulis `runtime/resolv.conf` 8.8.8.8/8.8.4.4), env `MESA_GLSL_CACHE_DIR`/`force_glsl_extensions_warn`/`allow_higher_compat_version`/`allow_glsl_extension_directive_midshader`/`MESA_LOADER_DRIVER_OVERRIDE=zink`/`VTEST_SOCKET_NAME`/`PATH` (+ `POJAV_EMUI_ITERATOR_MITIGATE=1` di Huawei/Honor); (4) `GameSettings.applyWindowOptions` menulis `fullscreen:off/overrideWidth/overrideHeight` ke options.txt (dipanggil `GameLaunchPanel`), `GameScreen` memanggil `holder.setFixedSize(winW, winH)` saat surface dibuat; (5) tombol `Keluar` di `GameScreen` saat JVM berjalan kini membuka dialog konfirmasi `Tutup paksa aplikasi?` (Proses.killProcess) alih-alih menghancurkan Surface yang masih dipakai native. Cek statis kurung/string seimbang, simbol native diverifikasi ada di .so bundel; BELUM dikompilasi/diuji di perangkat.
 

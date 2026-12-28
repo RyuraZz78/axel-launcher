@@ -113,6 +113,13 @@ class InstanceRepository(
     suspend fun setLoader(id: String, loader: LoaderType, loaderVersion: String?) =
         update(id) { it.copy(loader = loader, loaderVersion = loaderVersion) }
 
+    /** Daftar nama file mod aktif (.jar, bukan .disabled) di instance — untuk panel Mod. */
+    suspend fun listMods(id: String): List<String> = withContext(io) {
+        modsDir(id).listFiles()?.filter {
+            it.isFile && it.name.endsWith(".jar", true) && !it.name.endsWith(".disabled", true)
+        }?.map { it.name }?.sorted() ?: emptyList()
+    }
+
     suspend fun refreshModCount(id: String): Int = withContext(io) {
         val n = modsDir(id).listFiles()?.count {
             (it.name.endsWith(".jar", true)) && !it.name.endsWith(".disabled", true)

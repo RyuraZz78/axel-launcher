@@ -11,7 +11,7 @@ versi, atau keputusan teknis penting.**
   Kotlin + Jetpack Compose. Gaya PojavLauncher, tanpa root, semua perubahan bisa
   dibalik (tidak mengubah file sistem).
 - **Target pengguna**: HP Android 10+ (minSdk 26, targetSdk 28, compileSdk 35).
-- **Versi saat ini**: `0.9.46` (versionCode 57) — lihat `app/build.gradle.kts`.
+- **Versi saat ini**: `0.9.47` (versionCode 58) — lihat `app/build.gradle.kts`.
 - **Penyimpanan**: file Minecraft + instance disimpan di `Android/data`
   (`getExternalFilesDir(null)`), fallback `filesDir`; runtime JRE/.so tetap di
   `filesDir/runtime` (alasan dlopen). Migrasi sekali jalan dari `filesDir` lama
@@ -84,12 +84,10 @@ app/src/main/java/com/axel/launcher/
   feature/modrinth/*                 ModrinthClient (API v2: search, project, versions,
                                      resolveModInstall = mod + dependensi wajib),
                                      ModBrowserPanel (tab sidebar Mod: cari, pilih
-                                     instance, unduh mod + dependensi, bisa di-scroll),
-                                     DownloadQueue
+                                     instance, unduh mod + dependensi, bisa di-scroll)
   feature/music/*                    YtMusicRepository (NewPipeExtractor: cari YT Music +
                                      resolve stream audio), MusicPlayerController (ExoPlayer,
-                                     playlist YT Music tersimpan), MusicStreamResolver (stub
-                                     lama, tidak dipakai UI)
+                                     playlist YT Music tersimpan)
   feature/touchcontrol/*             ControlPanel (kustomisasi geser/tambah tombol), ControlPrefs
                                      (prefs axel_touch), OverlayConfig, TouchOverlay
   feature/launch/                    LaunchProfile (heap via MemoryGuard), RuntimeManager
@@ -278,7 +276,7 @@ Lokasi data runtime: `filesDir/runtime/` (`jre17/`, `lwjgl-bridge/`,
   (track lama tanpa videoId dibuang saat load). Wajib core library desugaring
   (NewPipeExtractor memakai API Java 11+). Integrasi TIDAK RESMI, butuh internet,
   berisiko melanggar ToS YouTube dan bisa berhenti bila server berubah; belum
-  diuji end-to-end di perangkat. `MusicStreamResolver` (stub lama) tidak dipakai UI.
+  diuji end-to-end di perangkat.
 - Batas FPS ditulis ke options.txt instance (`maxFps`, 260 = tak terbatas)
   lewat `GameSettings.applyFpsLimit` saat game dimulai; resolusi & renderer
   diambil dari `LaunchSettings` (prefs `axel_settings`).
@@ -449,6 +447,8 @@ Lokasi data runtime: `filesDir/runtime/` (`jre17/`, `lwjgl-bridge/`,
 - 0.9.23/34: MESIN PELUNCUR AXEL SENDIRI (adopsi bridge Pojav, ganti mesin peluncur) — axel_bridge.cpp: runAxelLaunch jadi jalur utama: JNI_CreateJavaVM + panggil mainClass.main(String[]) lewat JNI (tanpa VMLauncher/JLI_Launch), pemuat minimal loadMinimalJreLibs (hanya libjli/libjava/libverify/libjvm), opsi dari AOE/Kotlin diteruskan dengan java.class.path dari AXEL_CLASSPATH, cleanup releaseBridgeWindow + GlobalRef surface; VMLauncher Pojav (runPojavLaunch/launchViaPojav) jadi fallback otomatis bila JNI_CreateJavaVM gagal atau AXEL_ENGINE=pojav; redirect log JVM sekali untuk kedua mesin (g_outputRedirected); penjaga g_vmCreated. RuntimeManager menambah env AXEL_ENGINE=axel. README/AGENTS diperbarui. Cek kurung stripper C++/Kotlin: seimbang.
 
 - 0.9.46/57: SELURUH teks UI, pesan error, notifikasi, dan status JNI (prefix STARTING/PREPARING/LOADING_JVM/CREATING_JVM/RUNNING/FINISHED/FAILED/NOT_AVAILABLE/ALREADY_RUNNING/FALLBACK + `Ready.`) diganti ke bahasa Inggris; semua emoji UI diganti ikon vektor minimalis buatan sendiri di `feature/ui/MinimalIcons.kt` (`MinimalIcon`, `IconLabel`, enum `MinimalIconKind`). Teks "geser untuk memutar", paragraf RAM/resolusi/FPS di wizard, dan disclaimer YouTube Music dihapus. Kontrol overlay `FLY` dan `HOTBAR` dihapus dari `OverlayFeature` (migrasi `ControlPrefs` ke layout/fitur versi 3, nilai lama dibuang lewat `coerceInputValues`); hotbar Minecraft kini bisa diketuk langsung di zona transparan bawah-tengah layar (9 kolom → key 1–9). `GameScreen` tetap menerima prefix status lama untuk kompatibilitas. Cek statis kurung/string; belum dikompilasi/diuji di perangkat.
+
+- 0.9.47/58: penghematan ukuran & pembersihan kode mati — file tak terpakai `feature/music/MusicStreamResolver.kt` dan `feature/modrinth/DownloadQueue.kt` dihapus; dependency tak terpakai `navigation-compose` dan `media3-session` dihapus dari `app/build.gradle.kts`/`libs.versions.toml`; build debug kini R8 (`isMinifyEnabled = true`, `isShrinkResources = true`, `proguard-rules.pro`) dengan keep rule tambahan untuk model serialisasi `OverlayFeature`/`ControlButtonLayout`/`OverlayTheme`/`Fabric*`/`LoaderProfile`; helper `labelFor` yang tak terpakai di `TouchOverlay.kt` dihapus. Runtime bawaan `assets/pojav-runtime/` (JRE17/JRE21 + bridge arm64-v8a) TETAP dibundel utuh di APK dan `installBundledRuntime` tidak diubah. Cek statis kurung/string; belum dikompilasi/diuji di perangkat sampai CI hijau.
 
 ## 9. Alur Update di Folder Lokal
 

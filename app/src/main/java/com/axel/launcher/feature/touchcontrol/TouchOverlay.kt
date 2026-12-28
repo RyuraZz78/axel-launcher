@@ -463,14 +463,3 @@ private fun textLabelFor(f: OverlayFeature): String = when (f) {
     else -> ""
 }
 
-@Suppress("unused")
-private fun labelFor(f: OverlayFeature): String = when (f) {
-    OverlayFeature.JUMP -> "JUMP"; OverlayFeature.SNEAK -> "SNEAK"
-    OverlayFeature.SPRINT -> "RUN"
-    OverlayFeature.ATTACK -> "ATK"; OverlayFeature.INTERACT -> "USE"
-    OverlayFeature.JOYSTICK -> "STICK"; OverlayFeature.DPAD -> "PAD"
-    OverlayFeature.INVENTORY -> "INV"
-    OverlayFeature.CAMERA_GESTURE -> "CAM"
-    OverlayFeature.CHAT -> "CHAT"; OverlayFeature.DROP -> "DROP"
-    OverlayFeature.PERSPECTIVE -> "F5"; OverlayFeature.PAUSE -> "ESC"
-}

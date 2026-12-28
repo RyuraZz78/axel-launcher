@@ -4,6 +4,11 @@
 -keep class com.axel.launcher.feature.modrinth.** { *; }
 -keep class com.axel.launcher.feature.minecraft.** { *; }
 -keep class com.axel.launcher.feature.music.** { *; }
+-keep class com.axel.launcher.feature.touchcontrol.OverlayFeature { *; }
+-keep class com.axel.launcher.feature.touchcontrol.ControlButtonLayout { *; }
+-keep class com.axel.launcher.feature.touchcontrol.OverlayTheme { *; }
+-keep class com.axel.launcher.feature.launch.Fabric* { *; }
+-keep class com.axel.launcher.feature.launch.LoaderProfile { *; }
 -keepattributes Signature, InnerClasses, EnclosingMethod
 
 # Jembatan JNI: nama kelas & method harus tetap sama karena dicari dari kode

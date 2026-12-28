@@ -66,12 +66,10 @@ AxelLauncher/
 │  │  │  │  └─ InstanceViewModel.kt
 │  │  │  ├─ feature/modrinth/
 │  │  │  │  ├─ ModrinthClient.kt                  # API v2: search, versions (streaming)
-│  │  │  │  ├─ DownloadQueue.kt                  # queue, progress, cancel
 │  │  │  │  └─ ModManagerViewModel.kt
 │  │  │  ├─ feature/background/
 │  │  │  │  └─ DynamicBackground.kt               # gambar/video, pause ON_STOP, throttled
 │  │  │  ├─ feature/music/
-│  │  │  │  ├─ MusicStreamResolver.kt            # stub lama (tidak dipakai UI)
 │  │  │  │  ├─ YtMusicRepository.kt               # NewPipeExtractor: cari + resolve stream YT Music
 │  │  │  │  └─ MusicPlayerController.kt           # Media3 ExoPlayer, playlist YT Music tersimpan
 │  │  │  ├─ feature/touchcontrol/
@@ -102,7 +100,7 @@ AxelLauncher/
   duplikasi, playtime, jumlah mod.
 - **`feature/modrinth/ModrinthClient.kt`** — Modrinth API v2: pencarian
   terpaginasi, daftar versi yang cocok (game version + loader), unduhan
-  streaming dengan progress + cancel lewat `DownloadQueue`.
+  streaming dengan progress + cancel.
 - **`feature/background/DynamicBackground.kt`** — gambar (Coil, ukuran
   layar) atau video pendek looped+mute (Media3 `ExoPlayer`), auto-pause
   saat `ON_STOP` / saat game berjalan.
@@ -228,6 +226,14 @@ Ini bagian terpenting — jangan lewati sebelum menulis kode launch.
 
 ## 0.9.28 — Fix import MojangClient di panel Mainkan
 - Menambahkan import `MojangClient` yang hilang di `GameLaunchPanel.kt` (penyebab gagal kompilasi CI 0.9.27). Audit statis internal: import, tanda tangan fungsi, simbol JNI, dan keseimbangan kurung semua diverifikasi.
+
+## 0.9.47 — Penghematan ukuran & pembersihan kode mati
+
+- Menghapus file yang tidak dipakai: `MusicStreamResolver.kt` dan `DownloadQueue.kt`.
+- Menghapus dependency yang tidak dipakai: `androidx.navigation:navigation-compose` dan `androidx.media3:media3-session`.
+- Build debug kini memakai R8 + resource shrinking (`isMinifyEnabled = true`, `isShrinkResources = true`) sehingga APK debug lebih kecil; keep rule serialisasi untuk kontrol overlay dan profil loader ditambahkan agar aman.
+- Helper `labelFor` yang tak terpakai di `TouchOverlay.kt` dihapus.
+- Runtime bawaan `assets/pojav-runtime` (JRE17/JRE21 + bridge arm64-v8a) tetap dibundel utuh — tidak dihapus dan tidak diekstrak dari APK Pojav.
 
 ## 0.9.46 — UI berbahasa Inggris, ikon minimalis, hotbar langsung bisa diketuk
 - **Semua teks yang dilihat pengguna kini berbahasa Inggris**: UI, pesan error, notifikasi unduhan, dan status bridge native (`STARTING:`, `PREPARING:`, `LOADING_JVM:`, `CREATING_JVM:`, `RUNNING:`, `FINISHED:`, `FAILED:`, `NOT_AVAILABLE:`, `ALREADY_RUNNING:`, `FALLBACK:`, `Ready.`).

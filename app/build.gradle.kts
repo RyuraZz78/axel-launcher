@@ -20,8 +20,8 @@ android {
         // targetSdk >= 29. PojavLauncher memakai angka yang sama untuk alasan ini.
         // compileSdk tetap 35; APK ini di-sideload, bukan untuk Play Store.
         targetSdk = 28
-        versionCode = 57
-        versionName = "0.9.46"
+        versionCode = 58
+        versionName = "0.9.47"
         // Jembatan JNI (app/src/main/cpp): libaxelbridge.so dibangun dengan NDK.
         // OpenJDK-Android & bridge LWJGL tetap artefak terpisah yang dipasok ke
         // filesDir/runtime/ saat runtime — TIDAK dibundel di APK ini.
@@ -44,7 +44,10 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
         debug {
-            // Potato Mode bisa diuji dari debug menu tanpa menunggu release.
+            // R8 + shrink resource juga di build debug supaya APK sekecil mungkin.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
 
@@ -65,13 +68,11 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.activity.compose)
-    implementation(libs.androidx.navigation.compose)
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.graphics)
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.media3.exoplayer)
-    implementation(libs.androidx.media3.session)
     implementation(libs.androidx.media3.ui)
     implementation(libs.coil.compose)
     implementation(libs.okhttp)

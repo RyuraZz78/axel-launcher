@@ -17,10 +17,13 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import coil.compose.AsyncImage
 import com.axel.launcher.core.memory.MemoryGuard
 import com.axel.launcher.feature.launch.ModLoaderClient
 import com.axel.launcher.feature.modrinth.ModSearchHit
@@ -28,6 +31,8 @@ import com.axel.launcher.feature.modrinth.ModrinthClient
 import com.axel.launcher.feature.launch.ModLoaderException
 import com.axel.launcher.feature.minecraft.MojangClient
 import com.axel.launcher.feature.minecraft.MojangVersionEntry
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -57,6 +62,12 @@ fun CreateInstanceWizard(
     var loadingLoader by remember { mutableStateOf(false) }
     var loaderError by remember { mutableStateOf<String?>(null) }
     var loaderVersionSelected by remember { mutableStateOf<String?>(null) }
+    // Loader yang didukung versi Minecraft terpilih (null = masih diperiksa).
+    // Loader yang tidak didukung/disembunyikan dari pilihan (mis. Fabric tidak ada
+    // untuk MC 1.7.10); bila pemeriksaan gagal karena jaringan, opsi tetap tampil.
+    var supportedLoaders by remember { mutableStateOf<Set<LoaderType>?>(null) }
+    var checkingLoaders by remember { mutableStateOf(false) }
+    var loaderCheckNote by remember { mutableStateOf<String?>(null) }
     var name by remember { mutableStateOf("") }
     var localPhase by remember { mutableStateOf("") }
     var installError by remember { mutableStateOf<String?>(null) }
@@ -104,6 +115,49 @@ fun CreateInstanceWizard(
             }
         }
         loadVersions()
+    }
+
+    LaunchedEffect(selected?.id) {
+        val mc = selected
+        if (mc == null) {
+            supportedLoaders = null; checkingLoaders = false; loaderCheckNote = null
+            return@LaunchedEffect
+        }
+        checkingLoaders = true
+        supportedLoaders = null
+        loaderCheckNote = null
+        suspend fun check(block: suspend () -> Boolean): Result<Boolean> =
+            runCatching { block() }.fold({ Result.success(it) }, { e ->
+                // ModLoaderException = metadata resmi menjawab "tidak ada untuk versi ini".
+                if (e is ModLoaderException) Result.success(false) else Result.failure(e)
+            })
+        val results: List<Pair<LoaderType, Result<Boolean>>> = coroutineScope {
+            val fabric = async { check { mc.id in loaderClient.fabricGames() } }
+            val quilt = async { check { mc.id in loaderClient.quiltGames() } }
+            val forge = async { check { loaderClient.forgeVersionsFor(mc.id).isNotEmpty() } }
+            val neo = async { check { loaderClient.neoForgeVersionsFor(mc.id).isNotEmpty() } }
+            listOf(
+                LoaderType.FABRIC to fabric.await(),
+                LoaderType.QUILT to quilt.await(),
+                LoaderType.FORGE to forge.await(),
+                LoaderType.NEOFORGE to neo.await(),
+            )
+        }
+        val unsupported = results.filter { it.second.getOrNull() == false }.map { it.first }.toSet()
+        val failed = results.filter { it.second.isFailure }.map { it.first }
+        val available = LoaderType.entries.filter { it == LoaderType.VANILLA || it !in unsupported }.toSet()
+        supportedLoaders = available
+        checkingLoaders = false
+        loaderCheckNote = if (failed.isNotEmpty()) {
+            "Gagal memeriksa " + failed.joinToString(", ") { it.name } +
+                " (butuh internet) — opsi itu tetap ditampilkan dan belum tentu didukung versi ini."
+        } else null
+        if (loaderChoice != LoaderType.VANILLA && loaderChoice !in available) {
+            loaderChoice = LoaderType.VANILLA
+            loaderVersions = emptyList()
+            loaderVersionSelected = null
+            loaderError = null
+        }
     }
 
     fun loadLoaderVersions() {
@@ -255,10 +309,28 @@ fun CreateInstanceWizard(
                 Text("LOADER", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface)
                 Spacer(Modifier.height(4.dp))
+                if (checkingLoaders && selected != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Memeriksa loader yang mendukung Minecraft " + selected?.id + "…",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                val loaderOptions = supportedLoaders?.let { avail ->
+                    LoaderType.entries.filter { it == LoaderType.VANILLA || it in avail }
+                } ?: listOf(LoaderType.VANILLA)
                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxWidth()) {
-                    LoaderType.entries.forEach { lt ->
+                    loaderOptions.forEach { lt ->
                         FilterChip(selected = loaderChoice == lt, onClick = { loaderChoice = lt; loaderVersionSelected = null; loadLoaderVersions() }, label = { Text(lt.name) })
                     }
+                }
+                if (!checkingLoaders && selected != null && loaderOptions.size == 1) {
+                    Text("Tidak ada mod loader resmi untuk Minecraft " + selected?.id + " — hanya Vanilla.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                loaderCheckNote?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 }
                 Spacer(Modifier.height(4.dp))
                 if (loaderChoice != LoaderType.VANILLA && selected != null) {
@@ -311,20 +383,31 @@ fun CreateInstanceWizard(
                 modpackError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 Spacer(Modifier.height(4.dp))
                 if (modpackResults.isNotEmpty()) {
-                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 120.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 168.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         items(modpackResults, key = { it.project_id }) { hit ->
                             val isSel = modpackSelected?.project_id == hit.project_id
                             Card(onClick = { modpackSelected = hit }, shape = RoundedCornerShape(10.dp),
                                 border = if (isSel) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
                                 colors = CardDefaults.cardColors(containerColor = if (isSel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.98f))) {
-                                Column(Modifier.padding(horizontal = 10.dp, vertical = 5.dp)) {
-                                    Text((if (isSel) "✓ " else "") + hit.title,
-                                        style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold,
-                                        color = if (isSel) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
-                                    Text(hit.description.replace("\n", " ").take(160),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (isSel) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 2)
+                                Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    if (!hit.icon_url.isNullOrBlank()) {
+                                        AsyncImage(
+                                            model = hit.icon_url,
+                                            contentDescription = "Ikon " + hit.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)),
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                    }
+                                    Column(Modifier.weight(1f)) {
+                                        Text((if (isSel) "✓ " else "") + hit.title,
+                                            style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold,
+                                            color = if (isSel) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
+                                        Text(hit.description.replace("\n", " ").take(160),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (isSel) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2)
+                                    }
                                 }
                             }
                         }

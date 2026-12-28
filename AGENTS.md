@@ -11,7 +11,7 @@ versi, atau keputusan teknis penting.**
   Kotlin + Jetpack Compose. Gaya PojavLauncher, tanpa root, semua perubahan bisa
   dibalik (tidak mengubah file sistem).
 - **Target pengguna**: HP Android 10+ (minSdk 26, targetSdk 28, compileSdk 35).
-- **Versi saat ini**: `0.9.43` (versionCode 54) — lihat `app/build.gradle.kts`.
+- **Versi saat ini**: `0.9.44` (versionCode 55) — lihat `app/build.gradle.kts`.
 - **Penyimpanan**: file Minecraft + instance disimpan di `Android/data`
   (`getExternalFilesDir(null)`), fallback `filesDir`; runtime JRE/.so tetap di
   `filesDir/runtime` (alasan dlopen). Migrasi sekali jalan dari `filesDir` lama
@@ -390,6 +390,8 @@ Lokasi data runtime: `filesDir/runtime/` (`jre17/`, `lwjgl-bridge/`,
 - 0.9.21/32: bundel JRE17 juga — assets/pojav-runtime/jre17/ (universal.tar.xz + bin-arm64.tar.xz dari components/jre-new Pojav, Java 17.0.14). installBundledRuntime kini mengekstrak JRE17 ke runtime/jre17 DAN JRE21 ke runtime/jre21 (marker .bundled-pojav-v2), plus helper isJre17Installed; RuntimeManager memilih JRE17 untuk MC yang butuh ≤17 dan JRE21 untuk ≥21. Cek kurung stripper: seimbang.
 
 - 0.9.22/33: fix compile CI 0.9.21 — jre17Dir (tidak ada) diganti jreDir pada ekstraksi JRE17 bawaan.
+
+- 0.9.44/55: wizard instance — langkah MODPACK kini menampilkan ikon (Coil AsyncImage, 44dp) + nama + deskripsi tiap modpack Modrinth; langkah LOADER memeriksa dukungan loader untuk versi Minecraft terpilih (Fabric via fabricGames, Quilt via quiltGames, Forge via forgeVersionsFor, NeoForge via neoForgeVersionsFor, paralel di LaunchedEffect(selected?.id)) dan MENYEMBUNYIKAN chip loader yang tidak didukung versi itu (mis. Fabric untuk MC lama); loader terpilih di-reset ke Vanilla bila jadi tidak didukung; selama pemeriksaan hanya Vanilla + indikator; kegagalan jaringan tidak menyembunyikan opsi (ditandai catatan jujur). Cek statis kurung/string; belum dikompilasi/diuji di perangkat.
 
 - 0.9.43/54: fix compile CI 0.9.41/0.9.42 — `AxelApplication.kt` memanggil stub Pojav dengan nama penuh `net.kdt.pojavlaunch.ExitActivity.init(...)` yang menghasilkan `Unresolved reference 'net'`; kini memakai `import net.kdt.pojavlaunch.ExitActivity` lalu `ExitActivity.init(applicationContext)`. Workflow CI kini menampilkan baris error kompilasi sebagai anotasi `::error::` dan mengunggah `build.log` saat gagal. Cek statis kurung/string; belum dikompilasi/diuji di perangkat sampai CI hijau.
 

@@ -229,6 +229,11 @@ Ini bagian terpenting — jangan lewati sebelum menulis kode launch.
 ## 0.9.28 — Fix import MojangClient di panel Mainkan
 - Menambahkan import `MojangClient` yang hilang di `GameLaunchPanel.kt` (penyebab gagal kompilasi CI 0.9.27). Audit statis internal: import, tanda tangan fungsi, simbol JNI, dan keseimbangan kurung semua diverifikasi.
 
+## 0.9.44 — Wizard instance: daftar modpack bergambar + loader yang tidak didukung disembunyikan
+- Daftar modpack Modrinth kini menampilkan **ikon + nama + deskripsi** (Coil `AsyncImage`).
+- Pilihan **LOADER** mengikuti versi Minecraft yang dipilih: loader yang tidak punya versi resmi untuk versi MC itu (mis. Fabric untuk MC lama, Forge/NeoForge yang tidak mendukung) **dihapus dari pilihan**; bila loader terpilih jadi tidak didukung, otomatis kembali ke Vanilla. Bila pemeriksaan gagal karena jaringan, opsi tetap tampil dengan catatan jujur.
+- Catatan: lolos cek statis, belum dikompilasi/diuji di perangkat sampai CI selesai.
+
 ## 0.9.43 — Fix kompilasi aplikasi + diagnostik CI
 - Perbaikan kompilasi: `AxelApplication` kini mengimpor `net.kdt.pojavlaunch.ExitActivity` alih-alih memanggil nama penuh (sebelumnya gagal `Unresolved reference 'net'` sehingga build 0.9.41/0.9.42 merah di CI).
 - Workflow CI menampilkan baris error kompilasi sebagai anotasi dan menyimpan `build.log` saat build gagal; APK debug tetap diunggah bila build sukses.

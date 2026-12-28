@@ -387,7 +387,7 @@ suspend fun installLocalPack(
             }
         }
 
-        val work = ArrayList<Pair<ZipEntry, String>>()
+        val work = ArrayList<Pair<ZipEntry, File>>()
         for (e in Collections.list(zip.entries())) {
             if (e.isDirectory) continue
             val rel = relFor(e.name) ?: continue

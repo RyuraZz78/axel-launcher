@@ -11,7 +11,7 @@ versi, atau keputusan teknis penting.**
   Kotlin + Jetpack Compose. Gaya PojavLauncher, tanpa root, semua perubahan bisa
   dibalik (tidak mengubah file sistem).
 - **Target pengguna**: HP Android 10+ (minSdk 26, targetSdk 28, compileSdk 35).
-- **Versi saat ini**: `0.9.52` (versionCode 63) — lihat `app/build.gradle.kts`.
+- **Versi saat ini**: `0.9.53` (versionCode 64) — lihat `app/build.gradle.kts`.
 - **Penyimpanan**: file Minecraft + instance disimpan di `Android/data`
   (`getExternalFilesDir(null)`), fallback `filesDir`; runtime JRE/.so tetap di
   `filesDir/runtime` (alasan dlopen). Migrasi sekali jalan dari `filesDir` lama
@@ -477,6 +477,8 @@ Lokasi data runtime: `filesDir/runtime/` (`jre8/`, `jre17/`, `jre21/`, `lwjgl-br
 - 0.9.51/62: **Impor file modpack di dialog Modpack** — tombol `Import file` di langkah 1 membuka pemilih dokumen (SAF, `*/*`); file disalin streaming ke `cacheDir/modpack-import/` lalu dideteksi oleh `feature/modrinth/LocalModpack.kt` (`inspectLocalPack` + `installLocalPack`, enum `LocalPackFormat`). Format didukung: **Modrinth .mrpack** (`modrinth.index.json`, dependencies minecraft/fabric-loader/quilt-loader/forge/neoforge), **CurseForge zip** (`manifest.json` + `overrides/`; daftar file ID CurseForge TIDAK diunduh otomatis karena API-nya butuh key — dicatat jujur, hanya overrides/ + mod jar di overrides/mods yang dipasang), **MultiMC/Prism export zip** (`mmc-pack.json` atau `patches/*.json` + `instance.cfg`, konten dari `minecraft/`/`.minecraft/` atau folder konten whitelist), dan **zip mods/overrides biasa** (tanpa manifest; MC version + loader dipilih manual). Alur: langkah 3 (Import Modpack) menampilkan format, jumlah file konten, catatan jujur; versi MC terdeteksi dikunci, loader/versi loader terdeteksi diprioritaskan di daftar (fallback tetap bisa lanjut dengan versi terdeteksi bila metadata loader gagal); untuk zip biasa pengguna memilih versi MC (manifest Mojang) + loader (Fabric/Quilt/Forge/NeoForge) + versi loader; nama instance bisa diedit; `INSTALL MODPACK` membuat instance lalu memanggil `MinecraftDownloadService`. `InstallRequest` menambah `localModpackPath`/`localModpackFormat` (extras service `EXTRA_LOCAL_PACK_PATH`/`EXTRA_LOCAL_PACK_FORMAT`); `InstanceDownloader` memakai file lokal (tanpa unduh .mrpack), memanggil `modrinth.installMrpack` untuk .mrpack atau `installLocalPack` (streaming 64 KB, proteksi path traversal) untuk format lain, lalu menghapus file impor sementara setelah sukses. File impor cache lama (> 6 jam) dibersihkan saat impor berikutnya; file dihapus saat dialog ditutup/batal/done (kecuali unduhan masih berjalan). Cek statis kurung/string seimbang; belum dikompilasi/diuji di perangkat sampai CI hijau.
 
 - 0.9.52/63: fix kompilasi CI 0.9.51 — tambah import `java.util.zip.ZipEntry` yang hilang di `feature/modrinth/LocalModpack.kt` (error `Unresolved reference 'ZipEntry'` + error turunan di `installLocalPack`). Cek statis kurung/string seimbang; belum dikompilasi/diuji di perangkat sampai CI hijau.
+
+- 0.9.53/64: fix kompilasi CI 0.9.52 — tipe `work` di `LocalModpack.installLocalPack` dibetulkan dari `ArrayList<Pair<ZipEntry, String>>` menjadi `ArrayList<Pair<ZipEntry, File>>` (error argument type mismatch + `parentFile` unresolved). Cek statis kurung/string seimbang; belum dikompilasi/diuji di perangkat sampai CI hijau.
 
 ## 9. Alur Update di Folder Lokal
 

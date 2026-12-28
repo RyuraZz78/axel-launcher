@@ -61,6 +61,7 @@ import com.axel.launcher.feature.music.MusicPlayerController
 import com.axel.launcher.feature.settings.GameSettings
 import com.axel.launcher.feature.settings.LaunchSettings
 import com.axel.launcher.feature.touchcontrol.ControlPanel
+import com.axel.launcher.feature.touchcontrol.CustomButton
 import com.axel.launcher.feature.touchcontrol.ControlPrefs
 import com.axel.launcher.feature.touchcontrol.OverlayFeature
 import com.axel.launcher.feature.touchcontrol.OverlayTheme
@@ -188,6 +189,7 @@ private fun AxelAppRoot(app: AxelApplication) {
     // Setting langsung dipakai saat game dimulai (resolusi, FPS, renderer, overlay).
     var overlayTheme by remember { mutableStateOf(ControlPrefs.loadTheme(context)) }
     var overlayFeatures by remember { mutableStateOf(ControlPrefs.loadFeatures(context)) }
+    var overlayCustomButtons by remember { mutableStateOf(ControlPrefs.loadCustomButtons(context)) }
     var launchSettings by remember { mutableStateOf(GameSettings.load(context)) }
     val musicController = remember { MusicPlayerController(context.applicationContext) }
     DisposableEffect(musicController) { onDispose { musicController.release() } }
@@ -250,6 +252,10 @@ private fun AxelAppRoot(app: AxelApplication) {
             overlayFeatures = updated
             ControlPrefs.saveFeatures(context, updated)
         }
+        fun saveOverlayCustomButtons(updated: List<CustomButton>) {
+            overlayCustomButtons = updated
+            ControlPrefs.saveCustomButtons(context, updated)
+        }
         fun saveLaunchSettings(updated: LaunchSettings) {
             launchSettings = updated
             GameSettings.save(context, updated)
@@ -265,6 +271,7 @@ private fun AxelAppRoot(app: AxelApplication) {
                 warnings = game.warnings,
                 theme = overlayTheme,
                 visibleFeatures = overlayFeatures,
+                customButtons = overlayCustomButtons,
                 onExit = { activeGame = null },
                 modifier = Modifier.fillMaxSize(),
                 musicController = musicController,
@@ -445,6 +452,7 @@ private fun AxelAppRoot(app: AxelApplication) {
                                         },
                                         controlTheme = overlayTheme,
                                         controlFeatures = overlayFeatures,
+                                        controlCustomButtons = overlayCustomButtons,
                                         autoPlay = autoPlayInstanceId == launchInst.id,
                                         onAutoPlayConsumed = {
                                             if (autoPlayInstanceId == launchInst.id) autoPlayInstanceId = null
@@ -489,8 +497,10 @@ private fun AxelAppRoot(app: AxelApplication) {
                             MainTab.CONTROLS -> ControlSettingsPanel(
                                 theme = overlayTheme,
                                 features = overlayFeatures,
+                                customButtons = overlayCustomButtons,
                                 onThemeChanged = { saveOverlayTheme(it) },
                                 onFeaturesChanged = { saveOverlayFeatures(it) },
+                                onCustomButtonsChanged = { saveOverlayCustomButtons(it) },
                             )
                             MainTab.ABOUT -> AboutPanel(
                                 versionName = versionName,
@@ -513,8 +523,10 @@ private fun AxelAppRoot(app: AxelApplication) {
                                 onLaunchSettingsChanged = { saveLaunchSettings(it) },
                                 overlayTheme = overlayTheme,
                                 overlayFeatures = overlayFeatures,
+                                overlayCustomButtons = overlayCustomButtons,
                                 onOverlayThemeChanged = { saveOverlayTheme(it) },
                                 onOverlayFeaturesChanged = { saveOverlayFeatures(it) },
+                                onOverlayCustomButtonsChanged = { saveOverlayCustomButtons(it) },
                             )
                         }
                     }
@@ -994,8 +1006,10 @@ private fun AxelHome(
 private fun ControlSettingsPanel(
     theme: OverlayTheme,
     features: Set<OverlayFeature>,
+    customButtons: List<CustomButton>,
     onThemeChanged: (OverlayTheme) -> Unit,
     onFeaturesChanged: (Set<OverlayFeature>) -> Unit,
+    onCustomButtonsChanged: (List<CustomButton>) -> Unit,
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Card(
@@ -1010,6 +1024,8 @@ private fun ControlSettingsPanel(
                     visibleFeatures = features,
                     onThemeChanged = onThemeChanged,
                     onFeaturesChanged = onFeaturesChanged,
+                    customButtons = customButtons,
+                    onCustomButtonsChanged = onCustomButtonsChanged,
                 )
             }
         }
@@ -1274,8 +1290,10 @@ private fun SettingsPanel(
     onLaunchSettingsChanged: (LaunchSettings) -> Unit,
     overlayTheme: OverlayTheme,
     overlayFeatures: Set<OverlayFeature>,
+    overlayCustomButtons: List<CustomButton>,
     onOverlayThemeChanged: (OverlayTheme) -> Unit,
     onOverlayFeaturesChanged: (Set<OverlayFeature>) -> Unit,
+    onOverlayCustomButtonsChanged: (List<CustomButton>) -> Unit,
 ) {
     val sectionShape = RoundedCornerShape(18.dp)
     val cardColors = CardDefaults.cardColors(
@@ -1411,6 +1429,8 @@ private fun SettingsPanel(
                     visibleFeatures = overlayFeatures,
                     onThemeChanged = onOverlayThemeChanged,
                     onFeaturesChanged = onOverlayFeaturesChanged,
+                    customButtons = overlayCustomButtons,
+                    onCustomButtonsChanged = onOverlayCustomButtonsChanged,
                 )
             }
         }

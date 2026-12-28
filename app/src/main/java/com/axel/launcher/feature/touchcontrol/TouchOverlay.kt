@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 
@@ -63,6 +64,16 @@ fun TouchOverlay(
     onJoystick: ((Float, Float) -> Unit)? = null,
     /** Slot hotbar 1..9 ditekan. */
     onHotbarSlot: ((Int) -> Unit)? = null,
+    /** Tombol kustom buatan pengguna (label + keybind sendiri). */
+    customButtons: List<CustomButton> = emptyList(),
+    /** Tombol kustom ditekan/dilepas; keybind dikirim ke game oleh pemanggil. */
+    onCustomButton: ((CustomButton, Boolean) -> Unit)? = null,
+    /** Tombol kustom yang sedang dipilih di editor. */
+    selectedCustomId: String? = null,
+    /** Dipanggil saat tombol kustom disentuh di mode editor. */
+    onSelectCustom: ((CustomButton) -> Unit)? = null,
+    /** Geser tombol kustom (dx, dy fraksi layar) di mode editor. */
+    onCustomMove: ((CustomButton, Float, Float) -> Unit)? = null,
 ) {
     val shown = remember(theme.layouts, visibleFeatures) {
         theme.layouts.filter { it.feature in visibleFeatures }
@@ -91,6 +102,25 @@ fun TouchOverlay(
                 onVec = onJoystick,
                 onDragStart = { onSelect?.invoke(layout.feature) },
                 onDragDelta = { dx, dy -> onMove?.invoke(layout.feature, dx, dy) },
+            )
+        }
+        customButtons.forEach { button ->
+            val size = button.sizeDp.dp
+            val availW = (maxW - size).coerceAtLeast(0.dp)
+            val availH = (maxH - size).coerceAtLeast(0.dp)
+            val fx = ((button.offsetXFraction + 1f) / 2f).coerceIn(0f, 1f)
+            val fy = ((button.offsetYFraction + 1f) / 2f).coerceIn(0f, 1f)
+            CustomOverlayButton(
+                theme = theme,
+                button = button,
+                modifier = Modifier.offset(x = availW * fx, y = availH * fy),
+                dragMode = onCustomMove != null,
+                selected = selectedCustomId == button.id,
+                availWpx = with(density) { availW.toPx() },
+                availHpx = with(density) { availH.toPx() },
+                onPressed = { pressed -> onCustomButton?.invoke(button, pressed) },
+                onDragStart = { onSelectCustom?.invoke(button) },
+                onDragDelta = { dx, dy -> onCustomMove?.invoke(button, dx, dy) },
             )
         }
         // Hotbar Minecraft bisa diketuk langsung di bagian bawah-tengah layar:
@@ -450,6 +480,119 @@ private fun OverlayIcon(feature: OverlayFeature, color: Color, modifier: Modifie
                 else -> {
                     drawCircle(color, s * 0.12f, Offset(cx, cy))
                 }
+            }
+        }
+    }
+}
+
+
+/** Tombol kustom pengguna: label + keybind, bisa digeser di mode editor. */
+@Composable
+private fun CustomOverlayButton(
+    theme: OverlayTheme,
+    button: CustomButton,
+    modifier: Modifier,
+    dragMode: Boolean,
+    selected: Boolean,
+    availWpx: Float,
+    availHpx: Float,
+    onPressed: (Boolean) -> Unit,
+    onDragStart: () -> Unit,
+    onDragDelta: (Float, Float) -> Unit,
+) {
+    var pressed by remember(button.id) { mutableStateOf(false) }
+    val currentOnPressed by rememberUpdatedState(onPressed)
+    val currentOnDragStart by rememberUpdatedState(onDragStart)
+    val currentOnDragDelta by rememberUpdatedState(onDragDelta)
+    val shape = RoundedCornerShape((theme.cornerRadiusDp.coerceAtLeast(8f)).dp)
+
+    val interaction = if (dragMode) {
+        Modifier.pointerInput(button.id, dragMode, availWpx, availHpx) {
+            val halfW = (availWpx / 2f).coerceAtLeast(1f)
+            val halfH = (availHpx / 2f).coerceAtLeast(1f)
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                down.consume()
+                currentOnDragStart()
+                var last = down.position
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    if (!change.pressed) {
+                        change.consume()
+                        break
+                    }
+                    val delta = change.position - last
+                    last = change.position
+                    if (delta.x != 0f || delta.y != 0f) {
+                        change.consume()
+                        currentOnDragDelta(delta.x / halfW, delta.y / halfH)
+                    }
+                }
+            }
+        }
+    } else {
+        Modifier.pointerInput(button.id, dragMode) {
+            detectTapGestures(
+                onPress = {
+                    pressed = true
+                    currentOnPressed(true)
+                    try {
+                        tryAwaitRelease()
+                    } finally {
+                        pressed = false
+                        currentOnPressed(false)
+                    }
+                },
+            )
+        }
+    }
+
+    val highlighted = pressed || (dragMode && selected)
+    val bg = if (highlighted) theme.accent else theme.container
+    val fg = if (highlighted) theme.container else theme.iconTint
+    val borderColor = theme.accent.copy(alpha = if (dragMode) 1f else 0.9f)
+
+    Box(
+        modifier
+            .size(button.sizeDp.dp)
+            .scale(if (pressed && !dragMode) 0.94f else 1f)
+            .alpha(button.opacity.coerceIn(0.35f, 1f))
+            .clip(shape)
+            .background(bg)
+            .border(
+                when {
+                    dragMode && selected -> 4.dp
+                    dragMode -> 2.5.dp
+                    pressed -> 3.dp
+                    else -> 2.dp
+                },
+                borderColor,
+                shape,
+            )
+            .then(interaction),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            Modifier.padding(horizontal = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                text = button.label.ifBlank { button.keyName },
+                color = fg,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (button.label.isNotBlank() && button.label != button.keyName) {
+                Text(
+                    text = button.keyName,
+                    color = fg.copy(alpha = 0.85f),
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }

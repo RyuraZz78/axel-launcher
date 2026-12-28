@@ -4,17 +4,32 @@ import android.graphics.drawable.ColorDrawable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.nativeKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import java.util.UUID
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
@@ -40,11 +55,17 @@ fun ControlPanel(
     visibleFeatures: Set<OverlayFeature>,
     onThemeChanged: (OverlayTheme) -> Unit,
     onFeaturesChanged: (Set<OverlayFeature>) -> Unit,
+    customButtons: List<CustomButton> = emptyList(),
+    onCustomButtonsChanged: (List<CustomButton>) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val jumpSize = theme.layouts.firstOrNull { it.feature == OverlayFeature.JUMP }?.sizeDp ?: 72f
     val opacity = theme.layouts.firstOrNull { it.feature == OverlayFeature.JUMP }?.opacity ?: 1f
     var editorOpen by remember { mutableStateOf(false) }
+    var buttonDialogOpen by remember { mutableStateOf(false) }
+    var editingButton by remember { mutableStateOf<CustomButton?>(null) }
+    val customButtonsState = rememberUpdatedState(customButtons)
+    val onCustomButtonsState = rememberUpdatedState(onCustomButtonsChanged)
     // Selalu baca tema & callback TERBARU di dalam gestur geser (mencegah posisi
     // "macet"/mundur karena closure lama yang tertangkap pointerInput).
     val themeState = rememberUpdatedState(theme)
@@ -141,6 +162,59 @@ fun ControlPanel(
             }
         }
 
+        Spacer(Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Custom buttons (keybind)", style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+            OutlinedButton(
+                onClick = {
+                    if (customButtons.size < MAX_CUSTOM_BUTTONS) {
+                        editingButton = null
+                        buttonDialogOpen = true
+                    }
+                },
+                enabled = customButtons.size < MAX_CUSTOM_BUTTONS,
+            ) { IconLabel(MinimalIconKind.PLUS, "Add button") }
+        }
+        if (customButtons.isEmpty()) {
+            Text(
+                "No custom buttons yet. Add a button, pick its keybind, then drag it to a comfortable spot.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            if (customButtons.size >= MAX_CUSTOM_BUTTONS) {
+                Text(
+                    "Maximum of " + MAX_CUSTOM_BUTTONS + " custom buttons reached.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            customButtons.forEach { btn ->
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 3.dp)
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                        .padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(btn.label, style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                        Text("Key: " + btn.keyName, style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    TextButton(onClick = {
+                        editingButton = btn
+                        buttonDialogOpen = true
+                    }) { Text("Edit") }
+                    TextButton(onClick = {
+                        onCustomButtonsChanged(customButtons.filterNot { it.id == btn.id })
+                    }) { Text("Remove", color = MaterialTheme.colorScheme.error) }
+                }
+            }
+        }
+
         Spacer(Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Preview", style = MaterialTheme.typography.labelLarge,
@@ -164,12 +238,17 @@ fun ControlPanel(
             TouchOverlay(
                 theme = theme,
                 visibleFeatures = visibleFeatures,
+                customButtons = customButtons,
                 onButton = { feature, pressed ->
                     if (feature == OverlayFeature.JOYSTICK || feature == OverlayFeature.DPAD) {
                         if (!pressed) lastPressed = featureLabel(feature) + " released"
                     } else {
                         lastPressed = featureLabel(feature) + if (pressed) " pressed" else " released"
                     }
+                },
+                onCustomButton = { btn, pressed ->
+                    lastPressed = btn.label + " (" + btn.keyName + ")" +
+                        if (pressed) " pressed" else " released"
                 },
                 onJoystick = { dx, dy ->
                     lastPressed = "Direction: x=" + ((dx * 10).toInt() / 10f) + " y=" + ((dy * 10).toInt() / 10f)
@@ -183,6 +262,19 @@ fun ControlPanel(
                     val ny = (cur.offsetYFraction + dy).coerceIn(-1f, 1f)
                     onThemeState.value(t.withLayout(cur.copy(offsetXFraction = nx, offsetYFraction = ny)))
                 },
+                onCustomMove = { btn, dx, dy ->
+                    val list = customButtonsState.value
+                    val cur = list.firstOrNull { it.id == btn.id }
+                    if (cur != null) {
+                        val nx = (cur.offsetXFraction + dx).coerceIn(-1f, 1f)
+                        val ny = (cur.offsetYFraction + dy).coerceIn(-1f, 1f)
+                        onCustomButtonsState.value(
+                            list.map {
+                                if (it.id == cur.id) it.copy(offsetXFraction = nx, offsetYFraction = ny) else it
+                            }
+                        )
+                    }
+                },
             )
         }
         if (lastPressed.isNotBlank()) {
@@ -192,11 +284,29 @@ fun ControlPanel(
         }
     }
 
+    if (buttonDialogOpen) {
+        CustomButtonDialog(
+            initial = editingButton,
+            nextIndex = customButtons.size,
+            onDismiss = { buttonDialogOpen = false },
+            onSave = { saved ->
+                val exists = customButtons.any { it.id == saved.id }
+                onCustomButtonsChanged(
+                    if (exists) customButtons.map { if (it.id == saved.id) saved else it }
+                    else customButtons + saved
+                )
+                buttonDialogOpen = false
+            },
+        )
+    }
+
     if (editorOpen) {
         ControlFullscreenEditor(
             theme = theme,
             visibleFeatures = visibleFeatures,
+            customButtons = customButtons,
             onThemeChanged = onThemeChanged,
+            onCustomButtonsChanged = onCustomButtonsChanged,
             onDismiss = { editorOpen = false },
         )
     }
@@ -212,7 +322,9 @@ fun ControlPanel(
 private fun ControlFullscreenEditor(
     theme: OverlayTheme,
     visibleFeatures: Set<OverlayFeature>,
+    customButtons: List<CustomButton>,
     onThemeChanged: (OverlayTheme) -> Unit,
+    onCustomButtonsChanged: (List<CustomButton>) -> Unit,
     onDismiss: () -> Unit,
 ) {
     Dialog(
@@ -237,9 +349,13 @@ private fun ControlFullscreenEditor(
             onDispose { }
         }
         var selected by remember { mutableStateOf<OverlayFeature?>(null) }
+        var selectedCustomId by remember { mutableStateOf<String?>(null) }
+        val selectedCustom = selectedCustomId?.let { id -> customButtons.firstOrNull { it.id == id } }
         val selLayout = selected?.let { f -> theme.layouts.firstOrNull { it.feature == f } }
         val editorThemeState = rememberUpdatedState(theme)
         val editorOnThemeState = rememberUpdatedState(onThemeChanged)
+        val editorCustomState = rememberUpdatedState(customButtons)
+        val editorOnCustomState = rememberUpdatedState(onCustomButtonsChanged)
         Box(Modifier.fillMaxSize().background(Color(0xFF0B0F14))) {
             // Garis bantu 10% layar untuk perataan posisi.
             Canvas(Modifier.fillMaxSize()) {
@@ -257,7 +373,9 @@ private fun ControlFullscreenEditor(
             TouchOverlay(
                 theme = theme,
                 visibleFeatures = visibleFeatures,
+                customButtons = customButtons,
                 onButton = { _, _ -> },
+                onCustomButton = { _, _ -> },
                 onMove = { feature, dx, dy ->
                     val t = editorThemeState.value
                     val cur = t.layouts.firstOrNull { it.feature == feature }
@@ -266,8 +384,29 @@ private fun ControlFullscreenEditor(
                     val ny = (cur.offsetYFraction + dy).coerceIn(-1f, 1f)
                     editorOnThemeState.value(t.withLayout(cur.copy(offsetXFraction = nx, offsetYFraction = ny)))
                 },
+                onCustomMove = { btn, dx, dy ->
+                    val list = editorCustomState.value
+                    val cur = list.firstOrNull { it.id == btn.id }
+                    if (cur != null) {
+                        val nx = (cur.offsetXFraction + dx).coerceIn(-1f, 1f)
+                        val ny = (cur.offsetYFraction + dy).coerceIn(-1f, 1f)
+                        editorOnCustomState.value(
+                            list.map {
+                                if (it.id == cur.id) it.copy(offsetXFraction = nx, offsetYFraction = ny) else it
+                            }
+                        )
+                    }
+                },
                 selectedFeature = selected,
-                onSelect = { selected = it },
+                selectedCustomId = selectedCustomId,
+                onSelect = { f ->
+                    selected = f
+                    selectedCustomId = null
+                },
+                onSelectCustom = { btn ->
+                    selectedCustomId = btn.id
+                    selected = null
+                },
                 modifier = Modifier.fillMaxSize(),
             )
             Card(
@@ -287,7 +426,14 @@ private fun ControlFullscreenEditor(
                         )
                         OutlinedButton(onClick = {
                             onThemeChanged(theme.copy(layouts = OverlayTheme.defaultLayout()))
+                            onCustomButtonsChanged(
+                                customButtons.mapIndexed { idx, b ->
+                                    val (dx, dy) = defaultCustomPosition(idx)
+                                    b.copy(offsetXFraction = dx, offsetYFraction = dy)
+                                }
+                            )
                             selected = null
+                            selectedCustomId = null
                         }) { Text("Reset Positions", color = Color.White) }
                         Spacer(Modifier.width(8.dp))
                         Button(onClick = onDismiss) { IconLabel(MinimalIconKind.CHECK, "Done", tint = MaterialTheme.colorScheme.onPrimary) }
@@ -300,27 +446,38 @@ private fun ControlFullscreenEditor(
                     )
                     Spacer(Modifier.height(6.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        val label = selected?.let { featureLabel(it) } ?: "No button selected"
+                        val label = selectedCustom?.label
+                            ?: selected?.let { featureLabel(it) }
+                            ?: "No button selected"
+                        val selSize = selLayout?.sizeDp ?: selectedCustom?.sizeDp
                         Text(
-                            if (selLayout != null) "Selected: " + label + " (" + selLayout.sizeDp.toInt() + "dp)"
+                            if (selSize != null) "Selected: " + label + " (" + selSize.toInt() + "dp)"
                             else label,
                             color = Color.White,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                         )
-                        if (selLayout != null) {
+                        if (selSize != null) {
                             Spacer(Modifier.width(12.dp))
                             Text("Size", color = Color.White.copy(alpha = 0.8f),
                                 style = MaterialTheme.typography.labelSmall)
                             Slider(
-                                value = selLayout.sizeDp,
+                                value = selSize,
                                 onValueChange = { v ->
-                                    onThemeChanged(theme.withLayout(selLayout.copy(sizeDp = v)))
+                                    val l = selLayout
+                                    val c = selectedCustom
+                                    if (l != null) {
+                                        onThemeChanged(theme.withLayout(l.copy(sizeDp = v)))
+                                    } else if (c != null) {
+                                        onCustomButtonsChanged(
+                                            customButtons.map { if (it.id == c.id) it.copy(sizeDp = v) else it }
+                                        )
+                                    }
                                 },
                                 valueRange = 40f..150f,
                                 modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
                             )
-                            Text(selLayout.sizeDp.toInt().toString() + "dp", color = Color.White,
+                            Text(selSize.toInt().toString() + "dp", color = Color.White,
                                 style = MaterialTheme.typography.labelSmall)
                         }
                     }
@@ -328,6 +485,124 @@ private fun ControlFullscreenEditor(
             }
         }
     }
+}
+
+
+/** Dialog tambah/edit tombol kustom: label bebas + keybind (tangkap keyboard fisik atau pilih daftar). */
+@Composable
+private fun CustomButtonDialog(
+    initial: CustomButton?,
+    nextIndex: Int,
+    onDismiss: () -> Unit,
+    onSave: (CustomButton) -> Unit,
+) {
+    val start = remember(initial?.id) {
+        initial ?: defaultCustomPosition(nextIndex).let { (dx, dy) ->
+            CustomButton(
+                id = "custom-" + UUID.randomUUID().toString().take(8),
+                label = "",
+                keyCode = 32,
+                offsetXFraction = dx,
+                offsetYFraction = dy,
+            )
+        }
+    }
+    var label by remember(start.id) { mutableStateOf(start.label) }
+    var keyCode by remember(start.id) { mutableStateOf(start.keyCode) }
+    var armed by remember(start.id) { mutableStateOf(false) }
+    val focusRequester = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    LaunchedEffect(armed) {
+        if (armed) runCatching { focusRequester.requestFocus() }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (initial != null) "Edit button" else "Add button with keybind") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                OutlinedTextField(
+                    value = label,
+                    onValueChange = { label = it.take(10) },
+                    label = { Text("Button label (optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "Keybind: " + KeyBindings.nameFor(keyCode),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Spacer(Modifier.height(6.dp))
+                Box(
+                    Modifier.fillMaxWidth().height(46.dp)
+                        .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(10.dp))
+                        .focusRequester(focusRequester)
+                        .onPreviewKeyEvent { ev ->
+                            if (ev.type == KeyEventType.KeyDown) {
+                                val mapped = KeyBindings.fromAndroidKeyCode(ev.nativeKeyEvent.keyCode)
+                                if (mapped != null) {
+                                    keyCode = mapped
+                                    armed = false
+                                    focusManager.clearFocus()
+                                    true
+                                } else false
+                            } else false
+                        }
+                        .focusable()
+                        .clickable { armed = true },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        if (armed) "Press a key on a physical keyboard…"
+                        else "Tap here, then press a physical key",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Or pick a key:",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(4.dp))
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = 60.dp),
+                    modifier = Modifier.fillMaxWidth().height(170.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    items(KeyBindings.presets) { choice ->
+                        FilterChip(
+                            selected = keyCode == choice.code,
+                            onClick = { keyCode = choice.code },
+                            label = {
+                                Text(
+                                    choice.name,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val chosen = KeyBindings.nameFor(keyCode)
+                    val finalLabel = label.trim().take(10).ifBlank { chosen }
+                    onSave(start.copy(label = finalLabel, keyCode = keyCode))
+                },
+                enabled = keyCode > 0,
+            ) { Text(if (initial != null) "Save" else "Add") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 private fun featureLabel(f: OverlayFeature): String = when (f) {

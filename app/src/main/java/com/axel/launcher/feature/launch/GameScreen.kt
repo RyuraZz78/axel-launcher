@@ -35,6 +35,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.axel.launcher.feature.launch.nativebridge.NativeBridge
 import com.axel.launcher.feature.music.MusicPlayerController
+import com.axel.launcher.feature.touchcontrol.CustomButton
 import com.axel.launcher.feature.touchcontrol.OverlayFeature
 import com.axel.launcher.feature.touchcontrol.OverlayTheme
 import com.axel.launcher.feature.touchcontrol.TouchOverlay
@@ -67,6 +68,7 @@ fun GameScreen(
     modifier: Modifier = Modifier,
     warnings: List<String> = emptyList(),
     musicController: MusicPlayerController? = null,
+    customButtons: List<CustomButton> = emptyList(),
 ) {
     // Dialog layar penuh: menutupi seluruh layar (termasuk rail & bilah judul
     // launcher) dan menyembunyikan status/nav bar saat bermain.
@@ -107,6 +109,7 @@ fun GameScreen(
             modifier = modifier,
             warnings = warnings,
             musicController = musicController,
+            customButtons = customButtons,
         )
     }
 }
@@ -121,6 +124,7 @@ private fun GameScreenBody(
     modifier: Modifier = Modifier,
     warnings: List<String> = emptyList(),
     musicController: MusicPlayerController? = null,
+    customButtons: List<CustomButton> = emptyList(),
 ) {
     val context = LocalContext.current
     var statusText by remember { mutableStateOf("Starting native bridge…") }
@@ -266,6 +270,15 @@ private fun GameScreenBody(
                             )
                         }
                     }
+                }
+            },
+            customButtons = customButtons,
+            onCustomButton = { btn, pressed ->
+                if (btn.keyCode > 0) {
+                    NativeBridge.sendInput(
+                        if (pressed) NativeBridge.InputEvent.KEY_DOWN else NativeBridge.InputEvent.KEY_UP,
+                        btn.keyCode.toFloat(), 0f, 0f,
+                    )
                 }
             },
             onJoystick = { dx, dy -> updateMoveKeys(dx, dy) },

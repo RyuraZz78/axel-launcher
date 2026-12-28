@@ -7,6 +7,7 @@
 -keep class com.axel.launcher.feature.touchcontrol.OverlayFeature { *; }
 -keep class com.axel.launcher.feature.touchcontrol.ControlButtonLayout { *; }
 -keep class com.axel.launcher.feature.touchcontrol.OverlayTheme { *; }
+-keep class com.axel.launcher.feature.touchcontrol.CustomButton { *; }
 -keep class com.axel.launcher.feature.launch.Fabric* { *; }
 -keep class com.axel.launcher.feature.launch.LoaderProfile { *; }
 -keepattributes Signature, InnerClasses, EnclosingMethod

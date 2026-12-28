@@ -20,6 +20,7 @@ import com.axel.launcher.feature.instance.Instance
 import com.axel.launcher.feature.minecraft.MojangClient
 import com.axel.launcher.feature.settings.GameSettings
 import com.axel.launcher.feature.settings.LaunchSettings
+import com.axel.launcher.feature.touchcontrol.CustomButton
 import com.axel.launcher.feature.touchcontrol.OverlayFeature
 import com.axel.launcher.feature.touchcontrol.OverlayTheme
 import com.axel.launcher.feature.ui.IconLabel
@@ -54,6 +55,7 @@ fun GameLaunchPanel(
     onAccountUpdated: ((MicrosoftAccount) -> Unit)? = null,
     controlTheme: OverlayTheme = OverlayTheme.Minimal,
     controlFeatures: Set<OverlayFeature> = OverlayFeature.entries.toSet(),
+    controlCustomButtons: List<CustomButton> = emptyList(),
     autoPlay: Boolean = false,
     onAutoPlayConsumed: () -> Unit = {},
     launchSettings: LaunchSettings = LaunchSettings(),
@@ -344,6 +346,7 @@ fun GameLaunchPanel(
                 GameScreen(
                     args = spec.jvmArgs, env = spec.env, warnings = spec.warnings,
                     theme = controlTheme, visibleFeatures = controlFeatures,
+                    customButtons = controlCustomButtons,
                     onExit = { showGame = false; refresh() },
                     modifier = modifier,
                 )

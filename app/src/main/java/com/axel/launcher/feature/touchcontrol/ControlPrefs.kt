@@ -18,6 +18,7 @@ object ControlPrefs {
     private const val KEY_FEATURES = "features"
     private const val KEY_LAYOUT_VERSION = "layoutVersion"
     private const val KEY_FEATURES_VERSION = "featuresVersion"
+    private const val KEY_CUSTOM_BUTTONS = "customButtonsJson"
     /** Versi 3: kontrol FLY & HOTBAR overlay dihapus; hotbar diketuk langsung di layar. */
     private const val LAYOUT_VERSION = 3
     private const val FEATURES_VERSION = 3
@@ -75,6 +76,33 @@ object ControlPrefs {
         prefs(context).edit()
             .putStringSet(KEY_FEATURES, features.map { it.name }.toSet())
             .putInt(KEY_FEATURES_VERSION, FEATURES_VERSION)
+            .apply()
+    }
+
+    /** Muat tombol kustom (label + keybind). Data rusak/tidak valid dilewati dengan aman. */
+    fun loadCustomButtons(context: Context): List<CustomButton> {
+        val raw = prefs(context).getString(KEY_CUSTOM_BUTTONS, null) ?: return emptyList()
+        val decoded = runCatching { json.decodeFromString<List<CustomButton>>(raw) }.getOrNull()
+            ?: return emptyList()
+        val seen = mutableSetOf<String>()
+        return decoded.asSequence()
+            .filter { it.keyCode > 0 && it.id.isNotBlank() && seen.add(it.id) }
+            .take(MAX_CUSTOM_BUTTONS)
+            .map { b ->
+                b.copy(
+                    label = b.label.trim().take(10).ifBlank { KeyBindings.nameFor(b.keyCode) },
+                    offsetXFraction = b.offsetXFraction.coerceIn(-1f, 1f),
+                    offsetYFraction = b.offsetYFraction.coerceIn(-1f, 1f),
+                    sizeDp = b.sizeDp.coerceIn(40f, 150f),
+                    opacity = b.opacity.coerceIn(0.35f, 1f),
+                )
+            }
+            .toList()
+    }
+
+    fun saveCustomButtons(context: Context, buttons: List<CustomButton>) {
+        prefs(context).edit()
+            .putString(KEY_CUSTOM_BUTTONS, json.encodeToString(buttons.take(MAX_CUSTOM_BUTTONS)))
             .apply()
     }
 }

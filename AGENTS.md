@@ -11,7 +11,7 @@ versi, atau keputusan teknis penting.**
   Kotlin + Jetpack Compose. Gaya PojavLauncher, tanpa root, semua perubahan bisa
   dibalik (tidak mengubah file sistem).
 - **Target pengguna**: HP Android 10+ (minSdk 26, targetSdk 28, compileSdk 35).
-- **Versi saat ini**: `0.9.53` (versionCode 64) — lihat `app/build.gradle.kts`.
+- **Versi saat ini**: `0.9.54` (versionCode 65) — lihat `app/build.gradle.kts`.
 - **Penyimpanan**: file Minecraft + instance disimpan di `Android/data`
   (`getExternalFilesDir(null)`), fallback `filesDir`; runtime JRE/.so tetap di
   `filesDir/runtime` (alasan dlopen). Migrasi sekali jalan dari `filesDir` lama
@@ -479,6 +479,8 @@ Lokasi data runtime: `filesDir/runtime/` (`jre8/`, `jre17/`, `jre21/`, `lwjgl-br
 - 0.9.52/63: fix kompilasi CI 0.9.51 — tambah import `java.util.zip.ZipEntry` yang hilang di `feature/modrinth/LocalModpack.kt` (error `Unresolved reference 'ZipEntry'` + error turunan di `installLocalPack`). Cek statis kurung/string seimbang; belum dikompilasi/diuji di perangkat sampai CI hijau.
 
 - 0.9.53/64: fix kompilasi CI 0.9.52 — tipe `work` di `LocalModpack.installLocalPack` dibetulkan dari `ArrayList<Pair<ZipEntry, String>>` menjadi `ArrayList<Pair<ZipEntry, File>>` (error argument type mismatch + `parentFile` unresolved). Cek statis kurung/string seimbang; belum dikompilasi/diuji di perangkat sampai CI hijau.
+
+- 0.9.54/65: **Tombol kustom dengan keybind** — bagian "Custom buttons (keybind)" di panel Kontrol (tab Kontrol & Setting): tombol `Add button` membuka dialog label (opsional, maks 10 karakter) + keybind; keybind bisa ditangkap dari keyboard fisik (keycode Android dipetakan ke keycode GLFW lewat `KeyBindings.fromAndroidKeyCode`) atau dipilih dari daftar preset (Space, Shift/Ctrl/Alt, Tab/Enter/Esc, F1–F12, A–Z, 0–9, tanda baca, panah, Home/End/PgUp/PgDn, Ins/Del); maksimal 12 tombol kustom (`MAX_CUSTOM_BUTTONS`). Model `@Serializable CustomButton(id, label, keyCode, offsetXFraction, offsetYFraction, sizeDp, opacity)` disimpan di prefs `axel_touch` key `customButtonsJson` (`ControlPrefs.loadCustomButtons/saveCustomButtons`, validasi + data rusak dibuang). `TouchOverlay` menerima `customButtons` + callback `onCustomButton/onSelectCustom/onCustomMove/selectedCustomId` dan menggambar `CustomOverlayButton` (label + nama tombol); pratinjau panel dan editor layar penuh bisa menggeser + mengatur ukuran (Reset Positions ikut mengembalikan posisi tombol kustom ke slot default); `GameScreen` mengirim keybind lewat `NativeBridge.sendInput(KEY_DOWN/KEY_UP, keyCode)` saat tombol ditekan/dilepas. ProGuard keep `CustomButton`. Cek statis kurung/string seimbang; belum dikompilasi/diuji di perangkat sampai CI hijau.
 
 ## 9. Alur Update di Folder Lokal
 

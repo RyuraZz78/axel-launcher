@@ -229,6 +229,14 @@ Ini bagian terpenting — jangan lewati sebelum menulis kode launch.
 ## 0.9.28 — Fix import MojangClient di panel Mainkan
 - Menambahkan import `MojangClient` yang hilang di `GameLaunchPanel.kt` (penyebab gagal kompilasi CI 0.9.27). Audit statis internal: import, tanda tangan fungsi, simbol JNI, dan keseimbangan kurung semua diverifikasi.
 
+## 0.9.54 — Tombol kustom dengan keybind
+
+- Bagian **Custom buttons (keybind)** di panel Kontrol (tab Kontrol & Setting): `Add button` membuka dialog label (opsional) + keybind.
+- Keybind bisa ditangkap dari keyboard fisik (dipetakan ke keycode GLFW) atau dipilih dari daftar preset (Space, Shift/Ctrl/Alt, F1–F12, A–Z, 0–9, panah, Ins/Del, dll.).
+- Tombol kustom tampil di overlay game, bisa digeser di pratinjau/editor layar penuh dan diatur ukurannya; saat ditekan/dilepas keybind dikirim ke game (KEY_DOWN/KEY_UP).
+- Maksimal 12 tombol kustom, disimpan di prefs `axel_touch` bersama tema kontrol.
+- Catatan jujur: lolos cek statis (kurung/string seimbang), belum dikompilasi/diuji di perangkat sampai CI hijau.
+
 ## 0.9.53 — Fix kompilasi impor modpack (tipe daftar file)
 - Tipe `work` di `LocalModpack.installLocalPack` dibetulkan menjadi `ArrayList<Pair<ZipEntry, File>>` (penyebab gagal kompilasi CI 0.9.52).
 

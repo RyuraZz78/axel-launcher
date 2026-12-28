@@ -229,6 +229,10 @@ Ini bagian terpenting — jangan lewati sebelum menulis kode launch.
 ## 0.9.28 — Fix import MojangClient di panel Mainkan
 - Menambahkan import `MojangClient` yang hilang di `GameLaunchPanel.kt` (penyebab gagal kompilasi CI 0.9.27). Audit statis internal: import, tanda tangan fungsi, simbol JNI, dan keseimbangan kurung semua diverifikasi.
 
+## 0.9.62 — Fix ketukan tombol menu Minecraft
+- **Ketuk layar = klik kiri di posisi ketuk**: ketukan singkat di area layar kini memindahkan kursor ke titik ketuk lalu mengklik kiri, jadi tombol menu Minecraft (Singleplayer, Multiplayer, Settings, dll) bisa langsung disentuh. Geser jari tetap memutar kamera, dan tombol overlay Attack/Interact tetap berfungsi untuk klik kiri/kanan di posisi kursor.
+- Catatan jujur: perubahan lolos cek statis; kompilasi lewat GitHub Actions dan pengujian di HP tetap diperlukan.
+
 ## 0.9.61 — Ikon aplikasi baru terinspirasi sketsa AX
 - **Ikon baru**: huruf kapital "AX" merah bergradien di atas kartu slate gelap dengan bingkai merah tipis (varian legacy, round, dan adaptive foreground 108dp), terinspirasi logo "AX" tulisan tangan pengguna. Latar adaptive memakai gradient gelap (#32404C -> #131920) di `drawable/ic_launcher_background.xml`.
 - Catatan jujur: perubahan lolos cek statis; kompilasi lewat GitHub Actions dan pengujian di HP tetap diperlukan.

@@ -61,9 +61,11 @@ import kotlin.math.roundToInt
  *  - Bila lib/native belum ada, startGame mengembalikan pesan BELUM_TERSEDIA
  *    atau melempar — pesan itu DITAMPILKAN apa adanya di atas surface.
  *    Tidak ada layar hitam yang berpura-pura menjadi game.
- *  - Drag di layar (area kamera) hanya menggerakkan kamera dengan delta
- *    relatif gaya Pojav (TOUCH_MOVE, tanpa menekan tombol mouse). Klik
- *    kiri/kanan hanya lewat tombol kontrol (Attack/Interact).
+ *  - Drag di layar (area kamera) menggerakkan kamera dengan delta relatif
+ *    gaya Pojav (TOUCH_MOVE). Ketukan singkat tanpa geser = klik kiri tepat
+ *    di posisi ketuk (TOUCH_DOWN + TOUCH_UP) untuk menyentuh tombol menu
+ *    Minecraft; klik kiri/kanan di posisi kursor tetap bisa lewat tombol
+ *    kontrol (Attack/Interact).
  *  - Tombol overlay meneruskan KEY_DOWN/KEY_UP (keycode GLFW) ke bridge.
  * Surface hanya hidup selama composable ini di komposisi; tidak disimpan.
  */
@@ -229,30 +231,55 @@ private fun GameScreenBody(
             },
             modifier = Modifier.fillMaxSize()
                 .onSizeChanged { screenHeightPx = it.height.toFloat() }
-                // Area kamera: delta jari relatif menggerakkan kursor GLFW
-                // (kamera berputar). Ketuk atau tahan layar TIDAK mengklik —
-                // klik kiri/kanan hanya lewat tombol kontrol (Attack/Interact).
+                // Area kamera: geser jari = putar kamera (delta relatif gaya
+                // Pojav, TOUCH_MOVE). Ketukan singkat tanpa geser = klik kiri
+                // tepat di posisi ketuk (TOUCH_DOWN + TOUCH_UP) sehingga tombol
+                // menu Minecraft (Singleplayer/Multiplayer/Settings/dll) bisa
+                // langsung disentuh; tombol kontrol Attack/Interact tetap
+                // berfungsi untuk klik di posisi kursor saat ini.
                 // Jari lain yang menahan tombol kontrol tidak mengganggu drag ini.
                 .pointerInput(winW, winH) {
+                    val tapSlop = viewConfiguration.touchSlop
+                    val viewW = size.width.coerceAtLeast(1).toFloat()
+                    val viewH = size.height.coerceAtLeast(1).toFloat()
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
+                        val tapPosition = down.position
                         var trackedId = down.id
                         var lastPos = down.position
+                        var moved = 0f
+                        var multiTouch = false
                         while (true) {
                             val event = awaitPointerEvent()
+                            val pressedChanges = event.changes.filter { it.pressed }
+                            if (pressedChanges.size > 1) multiTouch = true
                             val change = event.changes.firstOrNull { it.id == trackedId }
                             if (change == null || !change.pressed) {
                                 // Jari yang dilacak terangkat: lanjutkan dengan
                                 // jari lain yang masih menekan area kamera tanpa
                                 // delta lompatan.
-                                val next = event.changes.firstOrNull { it.pressed } ?: break
+                                val next = pressedChanges.firstOrNull() ?: break
                                 trackedId = next.id
                                 lastPos = next.position
                                 continue
                             }
                             val delta = change.position - lastPos
                             lastPos = change.position
-                            rotateCamera(delta.x, delta.y)
+                            if (delta.x != 0f || delta.y != 0f) {
+                                moved += hypot(delta.x, delta.y)
+                                rotateCamera(delta.x, delta.y)
+                            }
+                        }
+                        if (moved <= tapSlop && !multiTouch) {
+                            // Kursor GLFW dipindah ke titik ketuk lalu klik kiri
+                            // (menu/GUI Minecraft). Tracking kursor lokal ikut
+                            // disamakan agar drag berikutnya tidak melompat.
+                            val nx = (tapPosition.x / viewW).coerceIn(0f, 1f)
+                            val ny = (tapPosition.y / viewH).coerceIn(0f, 1f)
+                            cursorX = nx * winW.toFloat()
+                            cursorY = ny * winH.toFloat()
+                            NativeBridge.sendInput(NativeBridge.InputEvent.TOUCH_DOWN, nx, ny, 0f)
+                            NativeBridge.sendInput(NativeBridge.InputEvent.TOUCH_UP, 0f, 0f, 0f)
                         }
                     }
                 },

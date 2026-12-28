@@ -397,8 +397,10 @@ class RuntimeManager(
                 "if it fails, switch back to OpenGL ES 3 in Settings."
         }
         // Ukuran jendela GLFW (piksel) — sama dengan permukaan SurfaceView di GameScreen.
-        val w = windowWidth.coerceAtLeast(320)
-        val h = windowHeight.coerceAtLeast(240)
+        // Jangan paksa minimum 320/240: persentase 40% di layar kecil bisa lebih
+        // kecil, dan batas minimum berbeda per sisi akan merusak rasio aspek.
+        val w = windowWidth.coerceAtLeast(2)
+        val h = windowHeight.coerceAtLeast(2)
         val tmpDir = File(gameDir, "tmp").apply { mkdirs() }
         // resolv.conf seperti aset Pojav (DNS JVM Android tidak dapat membaca
         // /etc/resolv.conf; -Dext.net.resolvPath menunjuk salinan ini).

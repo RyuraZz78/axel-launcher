@@ -229,6 +229,12 @@ Ini bagian terpenting — jangan lewati sebelum menulis kode launch.
 ## 0.9.28 — Fix import MojangClient di panel Mainkan
 - Menambahkan import `MojangClient` yang hilang di `GameLaunchPanel.kt` (penyebab gagal kompilasi CI 0.9.27). Audit statis internal: import, tanda tangan fungsi, simbol JNI, dan keseimbangan kurung semua diverifikasi.
 
+## 0.9.65 — Resolusi slider 40%–100% fullscreen anti-gepeng, tombol menu tidak terblokir
+- **Resolusi manual diganti slider**: kartu Game Resolution di Setting kini berisi Slider kiri-kanan **40%–100%** dengan label persen dan ukuran render efektif; preset resolusi dan input tinggi manual dihapus. Nilai disimpan sebagai `resolutionPercent`.
+- **Selalu fullscreen dan tidak gepeng**: ukuran render dihitung dari ukuran layar fisik penuh (termasuk area yang biasanya dipotong status/nav bar) lalu lebar & tinggi diskalakan dengan persen yang sama, sehingga rasio aspek selalu mengikuti layar. Surface tetap memenuhi layar penuh; hanya buffer render yang diperkecil.
+- **Tombol Create New World / Cancel bisa ditekan**: zona transparan ketuk-hotbar di bawah-tengah layar sebelumnya menangkap sentuhan di menu. Sekarang zona itu hanya aktif saat in-game; di menu sentuhan langsung diteruskan ke tombol GUI Minecraft.
+- Catatan jujur: lolos cek statis; kompilasi lewat GitHub Actions dan pengujian di HP tetap diperlukan.
+
 ## 0.9.64 — Fix login Microsoft, skin ikut ter-update, login Ely.by, hapus Import .zip
 - **Login Microsoft diperbaiki**: memakai alur device code OAuth2 v2 resmi (`login.microsoftonline.com/consumers/oauth2/v2.0/devicecode` + `/token`) dengan client ID publik `c36a9fb6-4f2a-41ff-90bd-ae7cc92031eb` dan scope `XboxLive.SignIn XboxLive.offline_access`; XBL mencoba `d=` lalu `t=` dengan header `x-xbl-contract-version: 1`; XSTS memakai header yang sama; login Minecraft mencoba `/launcher/login` lalu fallback `/authentication/login_with_xbox`. Tombol Open browser membuka `verificationUriComplete`.
 - **Skin/avatar ikut ter-update setelah login**: `AccountSkinLoader` memuat langsung URL skin dari profil Microsoft atau Ely.by (`skinsystem.ely.by`), lalu lookup Mojang untuk akun offline; cache dibersihkan saat login/ganti akun/offline dan `PlayerSkin` memuat ulang otomatis.

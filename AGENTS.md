@@ -11,7 +11,7 @@ versi, atau keputusan teknis penting.**
   Kotlin + Jetpack Compose. Gaya PojavLauncher, tanpa root, semua perubahan bisa
   dibalik (tidak mengubah file sistem).
 - **Target pengguna**: HP Android 10+ (minSdk 26, targetSdk 28, compileSdk 35).
-- **Versi saat ini**: `0.9.64` (versionCode 75) — lihat `app/build.gradle.kts`.
+- **Versi saat ini**: `0.9.65` (versionCode 76) — lihat `app/build.gradle.kts`.
 - **Penyimpanan**: file Minecraft + instance disimpan di `Android/data`
   (`getExternalFilesDir(null)`), fallback `filesDir`; runtime JRE/.so tetap di
   `filesDir/runtime` (alasan dlopen). Migrasi sekali jalan dari `filesDir` lama
@@ -333,13 +333,25 @@ Lokasi data runtime: `filesDir/runtime/` (`jre8/`, `jre17/`, `jre21/`, `lwjgl-br
   diuji end-to-end di perangkat.
 - Batas FPS ditulis ke options.txt instance (`maxFps`, 260 = tak terbatas)
   lewat `GameSettings.applyFpsLimit` saat game dimulai; resolusi & renderer
-  diambil dari `LaunchSettings` (prefs `axel_settings`). Resolusi selalu
-  fullscreen: `GameSettings.effectiveFullscreenResolution(context, w, h)`
-  memakai tinggi pilihan Setting dan lebar mengikuti rasio layar perangkat
-  (landscape, dibulatkan genap, clamp 320..3840 / 240..2160); nilai efektif
-  ini dipakai untuk options.txt (`overrideWidth/Height`), argumen JVM
-  `glfwstub.windowWidth/Height`, dan env `AXEL_WINDOW_WIDTH/HEIGHT`.
-  Resolusi hanya diatur di tab Setting (kolom Width/Height di Manage dihapus).
+  diambil dari `LaunchSettings` (prefs `axel_settings`). Sejak v0.9.65
+  resolusi diatur sebagai **persentase 40..100** (`LaunchSettings.resolutionPercent`,
+  key prefs `resolutionPercent`, default 100; key lama `windowWidth`/`windowHeight`
+  dibuang saat simpan) lewat Slider kiri-kanan di tab Setting (preset & input
+  tinggi manual dihapus). `GameSettings.fullscreenResolution(context, percent)`
+  menghitung lebar & tinggi lanskap dengan mengalikan ukuran layar fisik penuh
+  (`WindowManager.maximumWindowMetrics` API 30+ / `Display.getRealSize` API <30,
+  fallback `displayMetrics`) dengan persen yang sama, dibulatkan genap, tanpa
+  batas minimum berbeda per sisi (hanya cap proporsional 3840×2160) sehingga
+  rasio aspek selalu sama dengan layar dan gambar tidak gepeng. Nilai ini
+  dipakai untuk options.txt (`overrideWidth/Height`), argumen JVM
+  `glfwstub.windowWidth/Height`, env `AXEL_WINDOW_WIDTH/HEIGHT`, dan
+  `SurfaceView.setFixedSize` (surface tetap fullscreen, hanya buffer render
+  yang diperkecil). Resolusi hanya diatur di tab Setting.
+- Zona transparan ketuk-hotbar (bawah-tengah, 9 kolom) hanya aktif saat
+  **in-game** (`CallbackBridge.isCursorGrabbed()`; `GameScreen` mem-poll tiap
+  200 ms dan meneruskan `hotbarTapEnabled` ke `TouchOverlay`). Di menu/GUI
+  zona itu tidak dipasang sehingga tidak menelan sentuhan tombol Minecraft di
+  bawah-tengah layar (Create New World, Cancel, dll).
 - AOE dihapus: tidak ada lagi `core/optimal`, `feature/dashboard`, tombol
   "Optimalkan", thermal/performance monitor, atau log `aoe-optimization.log`.
 - Login Microsoft online (v0.9.64, `MicrosoftAuth.kt`) memakai device code
@@ -563,6 +575,8 @@ Lokasi data runtime: `filesDir/runtime/` (`jre8/`, `jre17/`, `jre21/`, `lwjgl-br
 - 0.9.62/73: **Fix tidak bisa mengetuk tombol menu Minecraft** - di `GameScreen.kt` area kamera mendeteksi ketukan singkat tanpa geser (`moved <= viewConfiguration.touchSlop` dan bukan multi-touch): kursor GLFW dipindah ke titik ketuk lalu dikirim `TOUCH_DOWN` + `TOUCH_UP` (klik kiri tepat di posisi ketuk, `TOUCH_DOWN` memanggil `critical_send_cursor_pos` + `critical_send_mouse_button` kiri), sehingga tombol menu GUI (Singleplayer/Multiplayer/Settings/dll) bisa langsung disentuh; `cursorX`/`cursorY` lokal disamakan ke titik ketuk agar drag kamera berikutnya tidak melompat. Geser jari tetap hanya memutar kamera (`TOUCH_MOVE`); tombol overlay Attack/Interact tetap klik di posisi kursor saat ini; multi-touch tidak memicu klik. Cek statis kurung/string seimbang; belum dikompilasi/diuji di perangkat sampai CI hijau.
 - 0.9.63/74: **Deteksi menu vs in-game + sentuh adaptif + auto-hide status/nav bar + hapus tombol klik kiri/kanan** - `CallbackBridge.java` (ART) kini menyimpan `cursorGrabbed` dari `onGrabStateChanged(Z)` (dipanggil libpojavexec saat GLFW mengubah status grab kursor lewat `nativeSetGrabbing`) plus getter `isCursorGrabbed()` — deteksi ringan tanpa membaca memori game. `GameScreen.kt`: area kamera bercabang sesuai grab state — mode menu (tidak di-grab) mengirim kursor ke titik sentuh + `TOUCH_DOWN`, `TOUCH_MOVE` saat jari digeser (drag kursor/slider), `TOUCH_UP` saat dilepas; mode in-game (di-grab) hanya memutar kamera via `TOUCH_MOVE` dan ketukan TIDAK mengklik. Tombol `OverlayFeature.ATTACK`/`INTERACT` dihapus dari enum, layout default, ikon `TouchOverlay`, label `ControlPanel`, handler `GameScreen`, dan `ControlPrefs` naik ke versi 5 (reset sekali). Status bar & navbar disembunyikan otomatis dengan immersive sticky + disembunyikan ulang via listener fokus window & `setOnApplyWindowInsetsListener` di dialog GameScreen, dan `applyImmersiveMode()` di `MainActivity` (`onCreate` + `onWindowFocusChanged`). Cek statis kurung/string seimbang; belum dikompilasi/diuji di perangkat sampai CI hijau.
 - 0.9.64/75: **Fix login Microsoft + skin ikut ter-update + login Ely.by + hapus tombol Import .zip** - `MicrosoftAuth.kt` diganti ke alur resmi OAuth2 v2 (`login.microsoftonline.com/consumers/oauth2/v2.0/devicecode` + `/token`, client ID publik PrismLauncher `c36a9fb6-4f2a-41ff-90bd-ae7cc92031eb`, scope `XboxLive.SignIn XboxLive.offline_access`), XBL coba `d=` lalu `t=` + header `x-xbl-contract-version: 1`, XSTS header sama, login MC coba `/launcher/login` lalu fallback `/authentication/login_with_xbox`, profil menyimpan `skinUrl`, refresh token ke endpoint v2, tombol Open browser memakai `verificationUriComplete`. `AccountSkinLoader.kt` ditulis ulang: muat langsung dari URL skin (Microsoft/Ely.by), Ely.by `/textures/<nama>`, lookup Mojang, cache per nama+hash URL + `clearCache`; `PlayerSkin` di `MainActivity` memuat ulang saat nama/URL/sumber/akun berubah dan cache dibersihkan saat login/ganti akun/offline. Login **Ely.by** baru (`ElyByAuth.kt`): `authserver.ely.by/auth/authenticate` + dukungan 2FA TOTP, `/auth/refresh`, token saja yang disimpan (prefs `axel_ely_account`, password tidak pernah disimpan), dialog `MicrosoftLoginDialog.kt` diperluas (form Ely.by + panel akun + logout terpisah), akun online saling eksklusif; `ensureAuthlibInjector` mengunduh authlib-injector resmi (verifikasi SHA-256, streaming 64 KB) ke `runtime/authlib-injector/authlib-injector.jar`, `RuntimeManager.buildLaunchSpec` menerima `authlibInjectorJar`/`authlibInjectorServer` dan menambah `-javaagent:<jar>=ely.by`, `GameLaunchPanel` menyiapkan injector sebelum meluncur dan memakai kredensial Ely (`userType=mojang`). Tombol **Import .zip** di tab Instance dihapus beserta `importLauncher` dan import coroutine yang tak terpakai. Cek statis kurung/string seimbang; endpoint authlib-injector & Ely.by dicek langsung; belum dikompilasi/diuji di perangkat sampai CI hijau.
+
+- 0.9.65/76: **Resolusi jadi slider persen 40–100% anti-gepeng + tombol menu tidak terblokir** - `LaunchSettings` mengganti `windowWidth/windowHeight` dengan `resolutionPercent` (default 100, clamp 40..100, prefs `resolutionPercent`; key lama dihapus saat simpan); UI Setting "Game Resolution" kini Slider kiri-kanan 40%–100% + label persen & ukuran render efektif (preset manual & input Height dihapus). `GameSettings.fullscreenResolution(context, percent)` (pengganti `effectiveFullscreenResolution`) memakai ukuran layar fisik penuh `WindowManager.maximumWindowMetrics` (API 30+) / `Display.getRealSize` (API <30) dengan fallback `displayMetrics`, lalu menskalakan lebar & tinggi lanskap dengan persen yang sama (genap, cap proporsional 3840×2160) sehingga rasio selalu sama dengan layar; batas minimum tidak seragam di `applyWindowOptions`/`RuntimeManager`/`GameScreen` dihapus (min 2 px) agar layar kecil pada 40% tidak terdistorsi. `GameLaunchPanel` memakai `fullscreenResolution`. **Fix tombol Create New World / Cancel tidak bisa ditekan**: zona transparan hotbar bawah-tengah di `TouchOverlay` kini punya parameter `hotbarTapEnabled`; `GameScreen` melacak `CallbackBridge.isCursorGrabbed()` tiap 200 ms dan hanya mengaktifkan zona itu saat in-game, sehingga di menu sentuhan lolos ke tombol GUI Minecraft. Cek statis kurung/string seimbang; belum dikompilasi/diuji di perangkat sampai CI hijau.
 
 ## 9. Alur Update di Folder Lokal
 

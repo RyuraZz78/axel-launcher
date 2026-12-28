@@ -185,8 +185,10 @@ private fun GameScreenBody(
     var surfaceRef by remember { mutableStateOf<android.view.Surface?>(null) }
     var started by remember { mutableStateOf(false) }
     var showExitConfirm by remember { mutableStateOf(false) }
-    val winW = env["AXEL_WINDOW_WIDTH"]?.toIntOrNull()?.coerceIn(320, 3840) ?: 1280
-    val winH = env["AXEL_WINDOW_HEIGHT"]?.toIntOrNull()?.coerceIn(240, 2160) ?: 720
+    // Status grab kursor untuk UI Compose (zona hotbar hanya aktif in-game).
+    var inGame by remember { mutableStateOf(CallbackBridge.isCursorGrabbed()) }
+    val winW = env["AXEL_WINDOW_WIDTH"]?.toIntOrNull()?.coerceIn(2, 8192) ?: 1280
+    val winH = env["AXEL_WINDOW_HEIGHT"]?.toIntOrNull()?.coerceIn(2, 8192) ?: 720
 
     // Kursor GLFW bersama untuk semua sumber gerak kamera (area layar kosong
     // maupun jari yang sedang menahan tombol kontrol) agar tidak saling lompat.
@@ -224,7 +226,8 @@ private fun GameScreenBody(
         while (true) {
             val s = NativeBridge.status()
             if (s.isNotBlank() && s != "Siap." && s != "Ready.") statusText = s
-            delay(500)
+            inGame = CallbackBridge.isCursorGrabbed()
+            delay(200)
         }
     }
 
@@ -407,6 +410,9 @@ private fun GameScreenBody(
                 NativeBridge.sendInput(NativeBridge.InputEvent.KEY_DOWN, code.toFloat(), 0f, 0f)
                 NativeBridge.sendInput(NativeBridge.InputEvent.KEY_UP, code.toFloat(), 0f, 0f)
             },
+            // Di menu, zona transparan hotbar bawah-tengah dimatikan agar
+            // sentuhan lolos ke tombol Minecraft (Create New World, Cancel, dll).
+            hotbarTapEnabled = inGame,
         )
 
         // Kontrol musik di dalam game: tombol musik di kanan atas membuka panel

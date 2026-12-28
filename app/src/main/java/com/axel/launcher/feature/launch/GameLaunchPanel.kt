@@ -342,10 +342,11 @@ fun GameLaunchPanel(
         if (profile != null) {
             val assetsDir = File(mojangRoot, "assets")
             // Pengaturan global dari menu Setting: batas FPS (options.txt),
-            // resolusi jendela game, dan renderer grafis. Resolusi selalu
-            // fullscreen: tinggi dari Setting, lebar mengikuti rasio layar.
-            val effective = GameSettings.effectiveFullscreenResolution(
-                context, launchSettings.windowWidth, launchSettings.windowHeight,
+            // persentase resolusi fullscreen, dan renderer grafis. Lebar &
+            // tinggi sama-sama diskalakan dari layar fisik penuh agar rasio
+            // aspek selalu sama dengan layar (tidak gepeng).
+            val effective = GameSettings.fullscreenResolution(
+                context, launchSettings.resolutionPercent,
             )
             GameSettings.applyFpsLimit(gameDir, launchSettings.fpsLimit)
             GameSettings.applyWindowOptions(gameDir, effective.first, effective.second)

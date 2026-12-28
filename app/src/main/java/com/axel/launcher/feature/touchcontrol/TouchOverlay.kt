@@ -71,6 +71,12 @@ fun TouchOverlay(
     onCameraDrag: ((Float, Float) -> Unit)? = null,
     /** Slot hotbar 1..9 ditekan. */
     onHotbarSlot: ((Int) -> Unit)? = null,
+    /**
+     * Zona transparan ketuk-hotbar hanya aktif saat in-game. Di menu/GUI
+     * zona ini harus nonaktif agar tidak menelan sentuhan tombol Minecraft
+     * di bagian bawah-tengah layar (mis. Create New World / Cancel).
+     */
+    hotbarTapEnabled: Boolean = true,
     /** Tombol kustom buatan pengguna (label + keybind sendiri). */
     customButtons: List<CustomButton> = emptyList(),
     /** Tombol kustom ditekan/dilepas; keybind dikirim ke game oleh pemanggil. */
@@ -134,7 +140,9 @@ fun TouchOverlay(
         }
         // Hotbar Minecraft bisa diketuk langsung di bagian bawah-tengah layar:
         // zona transparan 9 kolom memetakan posisi ketukan ke slot 1..9.
-        if (onHotbarSlot != null && onMove == null) {
+        // Hanya saat in-game; di menu zona ini akan memblokir tombol GUI
+        // seperti Create New World dan Cancel yang berada di bawah-tengah.
+        if (onHotbarSlot != null && onMove == null && hotbarTapEnabled) {
             Box(
                 Modifier
                     .align(Alignment.BottomCenter)

@@ -73,6 +73,7 @@ import com.axel.launcher.feature.touchcontrol.OverlayTheme
 import com.axel.launcher.feature.ui.IconLabel
 import com.axel.launcher.feature.ui.MinimalIcon
 import com.axel.launcher.feature.ui.MinimalIconKind
+import kotlin.math.roundToInt
 
 /**
  * Entry activity — LANDSCAPE (dikunci lewat manifest).
@@ -1371,48 +1372,69 @@ private fun SettingsPanel(
         }
         Spacer(Modifier.height(10.dp))
 
-        // ── Resolusi game ──
+        // ── Resolusi game (slider persen 40%–100%, selalu fullscreen) ──
         val settingsContext = LocalContext.current
-        val effectiveRes = GameSettings.effectiveFullscreenResolution(
-            settingsContext, launchSettings.windowWidth, launchSettings.windowHeight,
-        )
-        var hDraft by remember(launchSettings.windowHeight) { mutableStateOf(launchSettings.windowHeight.toString()) }
+        val savedPercent = launchSettings.resolutionPercent
+            .coerceIn(GameSettings.MIN_RESOLUTION_PERCENT, GameSettings.MAX_RESOLUTION_PERCENT)
+        var sliderPercent by remember(savedPercent) { mutableFloatStateOf(savedPercent.toFloat()) }
+        val shownPercent = sliderPercent.roundToInt()
+            .coerceIn(GameSettings.MIN_RESOLUTION_PERCENT, GameSettings.MAX_RESOLUTION_PERCENT)
+        val effectiveRes = GameSettings.fullscreenResolution(settingsContext, shownPercent)
         Card(Modifier.fillMaxWidth(), shape = sectionShape, colors = cardColors) {
             Column(Modifier.padding(14.dp)) {
-                Text("Game Resolution", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Game Resolution", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        "${shownPercent}%",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    "Fullscreen render: ${effectiveRes.first}×${effectiveRes.second} px " +
-                        "(${launchSettings.windowHeight}p). Width follows your screen aspect ratio.",
+                    "Fullscreen render: ${effectiveRes.first}×${effectiveRes.second} px. " +
+                        "Aspect ratio follows your screen — never stretched.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Spacer(Modifier.height(6.dp))
-                GameSettings.resolutionPresets.chunked(3).forEach { rowPresets ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        rowPresets.forEach { (w, h) ->
-                            FilterChip(
-                                selected = launchSettings.windowHeight == h,
-                                onClick = { onLaunchSettingsChanged(launchSettings.copy(windowWidth = w, windowHeight = h)) },
-                                label = { Text("${w}×${h}") },
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(4.dp))
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = hDraft, onValueChange = { hDraft = it.filter(Char::isDigit).take(4) },
-                        label = { Text("Height (px)") }, singleLine = true, modifier = Modifier.weight(1f),
+                Spacer(Modifier.height(4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "${GameSettings.MIN_RESOLUTION_PERCENT}%",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Button(onClick = {
-                        val h = hDraft.toIntOrNull()?.coerceIn(240, 2160)
-                        if (h != null) {
-                            val w = (h * 16 / 9).coerceIn(320, 3840)
-                            onLaunchSettingsChanged(launchSettings.copy(windowWidth = w, windowHeight = h))
-                        }
-                    }) { Text("Apply") }
+                    Slider(
+                        value = sliderPercent,
+                        onValueChange = { raw ->
+                            sliderPercent = raw.coerceIn(
+                                GameSettings.MIN_RESOLUTION_PERCENT.toFloat(),
+                                GameSettings.MAX_RESOLUTION_PERCENT.toFloat(),
+                            )
+                        },
+                        onValueChangeFinished = {
+                            val picked = sliderPercent.roundToInt()
+                                .coerceIn(GameSettings.MIN_RESOLUTION_PERCENT, GameSettings.MAX_RESOLUTION_PERCENT)
+                            if (picked != launchSettings.resolutionPercent) {
+                                onLaunchSettingsChanged(launchSettings.copy(resolutionPercent = picked))
+                            }
+                        },
+                        valueRange = GameSettings.MIN_RESOLUTION_PERCENT.toFloat()..GameSettings.MAX_RESOLUTION_PERCENT.toFloat(),
+                        modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                    )
+                    Text(
+                        "${GameSettings.MAX_RESOLUTION_PERCENT}%",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
+                Text(
+                    "Drag left for lower resolution (faster), right for sharper up to 100%.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
         Spacer(Modifier.height(10.dp))

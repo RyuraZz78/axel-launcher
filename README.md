@@ -229,6 +229,9 @@ Ini bagian terpenting — jangan lewati sebelum menulis kode launch.
 ## 0.9.28 — Fix import MojangClient di panel Mainkan
 - Menambahkan import `MojangClient` yang hilang di `GameLaunchPanel.kt` (penyebab gagal kompilasi CI 0.9.27). Audit statis internal: import, tanda tangan fungsi, simbol JNI, dan keseimbangan kurung semua diverifikasi.
 
+## 0.9.52 — Fix kompilasi impor modpack
+- Menambahkan import `java.util.zip.ZipEntry` yang hilang di `LocalModpack.kt` (penyebab gagal kompilasi CI 0.9.51).
+
 ## 0.9.51 — Impor modpack dari file (beberapa format)
 
 - **Tombol Import file di dialog Modpack**: buka file modpack dari penyimpanan perangkat. Format yang dikenali otomatis:

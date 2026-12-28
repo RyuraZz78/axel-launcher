@@ -1326,14 +1326,18 @@ private fun SettingsPanel(
         Spacer(Modifier.height(10.dp))
 
         // ── Resolusi game ──
-        var wDraft by remember(launchSettings.windowWidth) { mutableStateOf(launchSettings.windowWidth.toString()) }
+        val settingsContext = LocalContext.current
+        val effectiveRes = GameSettings.effectiveFullscreenResolution(
+            settingsContext, launchSettings.windowWidth, launchSettings.windowHeight,
+        )
         var hDraft by remember(launchSettings.windowHeight) { mutableStateOf(launchSettings.windowHeight.toString()) }
         Card(Modifier.fillMaxWidth(), shape = sectionShape, colors = cardColors) {
             Column(Modifier.padding(14.dp)) {
                 Text("Game Resolution", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    "Active: ${launchSettings.windowWidth}×${launchSettings.windowHeight} px",
+                    "Fullscreen render: ${effectiveRes.first}×${effectiveRes.second} px " +
+                        "(${launchSettings.windowHeight}p). Width follows your screen aspect ratio.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1342,7 +1346,7 @@ private fun SettingsPanel(
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         rowPresets.forEach { (w, h) ->
                             FilterChip(
-                                selected = launchSettings.windowWidth == w && launchSettings.windowHeight == h,
+                                selected = launchSettings.windowHeight == h,
                                 onClick = { onLaunchSettingsChanged(launchSettings.copy(windowWidth = w, windowHeight = h)) },
                                 label = { Text("${w}×${h}") },
                             )
@@ -1352,17 +1356,13 @@ private fun SettingsPanel(
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
-                        value = wDraft, onValueChange = { wDraft = it.filter(Char::isDigit).take(4) },
-                        label = { Text("Width") }, singleLine = true, modifier = Modifier.weight(1f),
-                    )
-                    OutlinedTextField(
                         value = hDraft, onValueChange = { hDraft = it.filter(Char::isDigit).take(4) },
-                        label = { Text("Height") }, singleLine = true, modifier = Modifier.weight(1f),
+                        label = { Text("Height (px)") }, singleLine = true, modifier = Modifier.weight(1f),
                     )
                     Button(onClick = {
-                        val w = wDraft.toIntOrNull()?.coerceIn(320, 3840)
                         val h = hDraft.toIntOrNull()?.coerceIn(240, 2160)
-                        if (w != null && h != null) {
+                        if (h != null) {
+                            val w = (h * 16 / 9).coerceIn(320, 3840)
                             onLaunchSettingsChanged(launchSettings.copy(windowWidth = w, windowHeight = h))
                         }
                     }) { Text("Apply") }

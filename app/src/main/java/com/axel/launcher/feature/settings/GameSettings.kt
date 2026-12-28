@@ -2,6 +2,7 @@ package com.axel.launcher.feature.settings
 
 import android.content.Context
 import java.io.File
+import kotlin.math.roundToInt
 
 /** Satu pilihan renderer grafis untuk peluncuran game. */
 data class RendererOption(
@@ -76,6 +77,29 @@ object GameSettings {
 
     fun rendererById(id: String): RendererOption =
         renderers.firstOrNull { it.id == id } ?: renderers.first()
+
+    /**
+     * Resolusi render fullscreen: tinggi mengikuti pilihan Setting, lebar
+     * mengikuti rasio layar perangkat (landscape) sehingga permukaan game
+     * selalu memenuhi seluruh layar tanpa letterbox. Nilai genap agar aman
+     * untuk framebuffer/GL.
+     */
+    fun effectiveFullscreenResolution(
+        context: Context,
+        selectedWidth: Int,
+        selectedHeight: Int,
+    ): Pair<Int, Int> {
+        val selectedH = selectedHeight.coerceIn(240, 2160)
+        val selectedW = selectedWidth.coerceIn(320, 3840)
+        val dm = context.resources.displayMetrics
+        val displayLong = maxOf(dm.widthPixels, dm.heightPixels)
+        val displayShort = minOf(dm.widthPixels, dm.heightPixels)
+        if (displayLong <= 0 || displayShort <= 0) return selectedW to selectedH
+        val scale = selectedH.toFloat() / displayShort.toFloat()
+        val width = ((displayLong * scale).roundToInt() / 2 * 2).coerceIn(320, 3840)
+        val height = (selectedH / 2 * 2).coerceIn(240, 2160)
+        return width to height
+    }
 
     /**
      * Tulis batas FPS ke options.txt instance (kunci resmi maxFps;

@@ -96,8 +96,6 @@ fun ManageInstanceCard(
 
     var ramDraft by remember(instance.id) { mutableStateOf(instance.allocatedRamMb.toString()) }
     var javaDraft by remember(instance.id) { mutableStateOf(instance.javaRuntime) }
-    var wDraft by remember(instance.id) { mutableStateOf(instance.resolutionWidth.toString()) }
-    var hDraft by remember(instance.id) { mutableStateOf(instance.resolutionHeight.toString()) }
     var extraArgs by remember(instance.id) { mutableStateOf(instance.extraJvmArgs) }
 
     LaunchedEffect(instance.id, dataTick) {
@@ -215,13 +213,10 @@ fun ManageInstanceCard(
                     Spacer(Modifier.height(6.dp))
                     OutlinedTextField(javaDraft, { javaDraft = it },
                         Modifier.fillMaxWidth(), label = { Text("Java Runtime") }, singleLine = true)
-                    Spacer(Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(wDraft, { wDraft = it.filter(Char::isDigit).take(4) },
-                            Modifier.weight(1f), label = { Text("Width") }, singleLine = true)
-                        OutlinedTextField(hDraft, { hDraft = it.filter(Char::isDigit).take(4) },
-                            Modifier.weight(1f), label = { Text("Height") }, singleLine = true)
-                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text("Game resolution is set in Settings (always fullscreen, follows device aspect ratio).",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(6.dp))
                     OutlinedTextField(extraArgs, { extraArgs = it }, Modifier.fillMaxWidth(),
                         label = { Text("Extra JVM arguments (space-separated)") }, singleLine = true)
@@ -231,8 +226,6 @@ fun ManageInstanceCard(
                             val mb = ramDraft.toIntOrNull() ?: instance.allocatedRamMb
                             repo.updateInstance(instance.id) {
                                 it.copy(allocatedRamMb = mb, javaRuntime = javaDraft,
-                                    resolutionWidth = (wDraft.toIntOrNull() ?: 1280).coerceIn(320, 3840),
-                                    resolutionHeight = (hDraft.toIntOrNull() ?: 720).coerceIn(240, 2160),
                                     extraJvmArgs = extraArgs)
                             }
                             "Configuration saved."

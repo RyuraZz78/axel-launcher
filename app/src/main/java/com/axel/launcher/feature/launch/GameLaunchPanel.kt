@@ -317,18 +317,18 @@ fun GameLaunchPanel(
         if (profile != null) {
             val assetsDir = File(mojangRoot, "assets")
             // Pengaturan global dari menu Setting: batas FPS (options.txt),
-            // resolusi jendela game, dan renderer grafis.
-            GameSettings.applyFpsLimit(gameDir, launchSettings.fpsLimit)
-            GameSettings.applyWindowOptions(
-                gameDir,
-                launchSettings.windowWidth.coerceIn(320, 3840),
-                launchSettings.windowHeight.coerceIn(240, 2160),
+            // resolusi jendela game, dan renderer grafis. Resolusi selalu
+            // fullscreen: tinggi dari Setting, lebar mengikuti rasio layar.
+            val effective = GameSettings.effectiveFullscreenResolution(
+                context, launchSettings.windowWidth, launchSettings.windowHeight,
             )
+            GameSettings.applyFpsLimit(gameDir, launchSettings.fpsLimit)
+            GameSettings.applyWindowOptions(gameDir, effective.first, effective.second)
             val spec = runtimeManager.buildLaunchSpec(
                 profile, gameDir, instance.minecraftVersion, assetsDir,
                 username = resolvedAccount?.username ?: username,
-                windowWidth = launchSettings.windowWidth.coerceIn(320, 3840),
-                windowHeight = launchSettings.windowHeight.coerceIn(240, 2160),
+                windowWidth = effective.first,
+                windowHeight = effective.second,
                 loaderProfile = rememberLoaderProfile(instance, gameDir),
                 extraJvmArgs = instance.extraJvmArgs,
                 renderer = launchSettings.renderer,

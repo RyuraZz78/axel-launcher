@@ -5,10 +5,11 @@ import android.os.Build
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.WindowManager
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -22,9 +23,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
@@ -35,6 +40,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.axel.launcher.feature.launch.nativebridge.NativeBridge
 import com.axel.launcher.feature.music.MusicPlayerController
+import com.axel.launcher.feature.touchcontrol.ControlPrefs
 import com.axel.launcher.feature.touchcontrol.CustomButton
 import com.axel.launcher.feature.touchcontrol.OverlayFeature
 import com.axel.launcher.feature.touchcontrol.OverlayTheme
@@ -42,7 +48,11 @@ import com.axel.launcher.feature.touchcontrol.TouchOverlay
 import com.axel.launcher.feature.ui.IconLabel
 import com.axel.launcher.feature.ui.MinimalIcon
 import com.axel.launcher.feature.ui.MinimalIconKind
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 /**
  * Layar game: SurfaceView tempat bridge native menggambar, di atasnya
@@ -53,8 +63,9 @@ import kotlinx.coroutines.delay
  *  - Bila lib/native belum ada, startGame mengembalikan pesan BELUM_TERSEDIA
  *    atau melempar — pesan itu DITAMPILKAN apa adanya di atas surface.
  *    Tidak ada layar hitam yang berpura-pura menjadi game.
- *  - Drag di layar (area kamera) diteruskan ke bridge sebagai TOUCH_MOVE
- *    (kursor mouse GLFW) + tombol kiri ditekan saat mulai drag.
+ *  - Drag di layar (area kamera) menggerakkan kamera dengan delta relatif
+ *    gaya Pojav (TOUCH_MOVE, tanpa menekan tombol mouse); tahan 300 ms =
+ *    klik kiri, ketuk cepat = klik kanan.
  *  - Tombol overlay meneruskan KEY_DOWN/KEY_UP (keycode GLFW) ke bridge.
  * Surface hanya hidup selama composable ini di komposisi; tidak disimpan.
  */
@@ -86,6 +97,10 @@ fun GameScreen(
             val window = (view.parent as? DialogWindowProvider)?.window
             if (window != null) {
                 window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.BLACK))
+                window.setLayout(
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                )
                 window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or WindowManager.LayoutParams.FLAG_FULLSCREEN)
                 WindowCompat.setDecorFitsSystemWindows(window, false)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -167,6 +182,14 @@ private fun GameScreenBody(
         !statusText.startsWith("SEDANG_BERJALAN") && !statusText.startsWith("ALREADY_RUNNING")
     val requestExit: () -> Unit = { if (running) showExitConfirm = true else onExit() }
 
+    // Saat JVM selesai normal, kembali ke launcher secara otomatis.
+    LaunchedEffect(finished) {
+        if (finished) onExit()
+    }
+    // Back: kembali ke launcher bila game belum/tidak berjalan; saat JVM
+    // masih berjalan tampilkan konfirmasi tutup paksa (satu JVM per proses).
+    BackHandler { requestExit() }
+
     Box(modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(
             factory = { ctx ->
@@ -188,30 +211,89 @@ private fun GameScreenBody(
                 }
             },
             modifier = Modifier.fillMaxSize()
-                // Area kamera: drag diteruskan ke game (TOUCH_MOVE)
-                .pointerInput(Unit) {
-                    detectDragGestures(
-                        onDragStart = { off ->
-                            NativeBridge.sendInput(
-                                NativeBridge.InputEvent.TOUCH_DOWN,
-                                off.x / size.width.coerceAtLeast(1),
-                                off.y / size.height.coerceAtLeast(1), 0f,
-                            )
-                        },
-                        onDrag = { change, _ ->
-                            NativeBridge.sendInput(
-                                NativeBridge.InputEvent.TOUCH_MOVE,
-                                change.position.x / size.width.coerceAtLeast(1),
-                                change.position.y / size.height.coerceAtLeast(1), 0f,
-                            )
-                        },
-                        onDragEnd = {
-                            NativeBridge.sendInput(NativeBridge.InputEvent.TOUCH_UP, 0f, 0f, 0f)
-                        },
-                        onDragCancel = {
-                            NativeBridge.sendInput(NativeBridge.InputEvent.TOUCH_UP, 0f, 0f, 0f)
-                        },
-                    )
+                // Area kamera gaya Pojav v3: delta jari menggerakkan kursor
+                // GLFW (kamera berputar) tanpa menekan tombol mouse. Tahan
+                // 300 ms = tahan klik kiri; ketuk cepat (<150 ms) = klik kanan.
+                .pointerInput(winW, winH) {
+                    val tapSlop = 9.dp.toPx()
+                    var cursorX = 0f
+                    var cursorY = 0f
+                    coroutineScope {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val sensitivity = 1.4f * (1080f / size.height.coerceAtLeast(1).toFloat())
+                            val downPos = down.position
+                            val downTime = System.currentTimeMillis()
+                            var trackedId = down.id
+                            var lastPos = downPos
+                            var pointerCount = 1
+                            var maxDist = 0f
+                            var leftDown = false
+                            var gestureEnded = false
+                            val longPressJob = launch {
+                                delay(300)
+                                if (!gestureEnded && maxDist <= tapSlop && !leftDown) {
+                                    leftDown = true
+                                    NativeBridge.sendInput(
+                                        NativeBridge.InputEvent.MOUSE_DOWN, 0f, 0f, 0f,
+                                    )
+                                }
+                            }
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                if (event.changes.size != pointerCount) {
+                                    // Jumlah jari berubah: mulai lacak ulang di
+                                    // pointer baru tanpa delta lompatan.
+                                    pointerCount = event.changes.size
+                                    val next = event.changes.firstOrNull { it.pressed }
+                                    if (next == null) {
+                                        gestureEnded = true
+                                        break
+                                    }
+                                    trackedId = next.id
+                                    lastPos = next.position
+                                    maxDist = 0f
+                                    continue
+                                }
+                                val change = event.changes.firstOrNull { it.id == trackedId }
+                                if (change == null || !change.pressed) {
+                                    gestureEnded = true
+                                    break
+                                }
+                                val delta = change.position - lastPos
+                                lastPos = change.position
+                                val dist = (change.position - downPos).getDistance()
+                                if (dist > maxDist) maxDist = dist
+                                if (delta.x != 0f || delta.y != 0f) {
+                                    cursorX += delta.x * sensitivity
+                                    cursorY += delta.y * sensitivity
+                                    NativeBridge.sendInput(
+                                        NativeBridge.InputEvent.TOUCH_MOVE,
+                                        cursorX / winW.toFloat(),
+                                        cursorY / winH.toFloat(),
+                                        0f,
+                                    )
+                                }
+                            }
+                            longPressJob.cancel()
+                            if (leftDown) {
+                                NativeBridge.sendInput(
+                                    NativeBridge.InputEvent.MOUSE_UP, 0f, 0f, 0f,
+                                )
+                            } else {
+                                val elapsed = System.currentTimeMillis() - downTime
+                                if (elapsed < 150L && maxDist <= tapSlop) {
+                                    // Ketuk cepat = klik kanan (pakai/interaksi).
+                                    NativeBridge.sendInput(
+                                        NativeBridge.InputEvent.MOUSE_DOWN, 1f, 0f, 0f,
+                                    )
+                                    NativeBridge.sendInput(
+                                        NativeBridge.InputEvent.MOUSE_UP, 1f, 0f, 0f,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 },
         )
 
@@ -295,12 +377,14 @@ private fun GameScreenBody(
         musicController?.let { controller ->
             InGameMusicControls(
                 controller = controller,
-                modifier = Modifier.align(Alignment.TopEnd),
+                modifier = Modifier.fillMaxSize(),
             )
         }
 
-        // Status jujur bila bridge menolak/gagal (tidak pernah disamarkan)
-        if (failed || finished) {
+        // Status jujur bila bridge menolak/gagal (tidak pernah disamarkan).
+        // Bar status/Exit di atas layar sudah dihapus; saat game selesai
+        // normal layar otomatis kembali ke launcher.
+        if (failed) {
             Card(
                 Modifier.align(Alignment.Center).padding(20.dp),
                 shape = RoundedCornerShape(18.dp),
@@ -309,7 +393,7 @@ private fun GameScreenBody(
             ) {
                 Column(Modifier.padding(16.dp)) {
                     Text(
-                        if (finished) "Game closed" else "Game could not start",
+                        "Game could not start",
                         style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
                     )
                     Spacer(Modifier.height(6.dp))
@@ -321,62 +405,26 @@ private fun GameScreenBody(
                                 color = MaterialTheme.colorScheme.error)
                         }
                     }
-                    if (!finished) {
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            "Open the Instance tab, select an instance, then press Play.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Open the Instance tab, select an instance, then press Play.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     Spacer(Modifier.height(10.dp))
                     Button(onClick = onExit) { IconLabel(MinimalIconKind.BACK, "Back to Launcher") }
-                }
-            }
-        } else {
-            // Bridge sedang bekerja (MEMUAT_JVM / MEMBUAT_JVM / MENJALANKAN): status ringkas + tombol keluar
-            Column(
-                Modifier.align(Alignment.TopCenter).padding(8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Row(
-                    Modifier
-                        .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(statusText, color = Color.White, style = MaterialTheme.typography.labelSmall)
-                    Spacer(Modifier.width(8.dp))
-                    TextButton(onClick = requestExit) { Text("Exit", color = Color.White) }
-                }
-                warnings.forEach { w ->
-                    Row(
-                        Modifier
-                            .padding(top = 4.dp)
-                            .background(Color.Black.copy(alpha = 0.70f), RoundedCornerShape(8.dp))
-                            .padding(horizontal = 8.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        MinimalIcon(MinimalIconKind.WARNING, Modifier.size(12.dp), Color(0xFFFFD54F))
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            w,
-                            color = Color(0xFFFFD54F),
-                            style = MaterialTheme.typography.labelSmall,
-                        )
-                    }
                 }
             }
         }
         if (showExitConfirm) {
             AlertDialog(
                 onDismissRequest = { showExitConfirm = false },
-                title = { Text("Force close app?") },
+                title = { Text("Exit game?") },
                 text = {
                     Text(
                         "The Minecraft JVM is still running and can only run once per process. " +
-                            "Exiting now kills the app process; unsaved game progress may be lost. " +
-                            "Quit the game via the Pause menu → Save & Quit if possible, or stop the process from Android settings."
+                            "Use the game's own Quit menu to return to the launcher. " +
+                            "Forcing exit now closes the app; unsaved game progress may be lost."
                     )
                 },
                 confirmButton = {
@@ -404,26 +452,88 @@ private fun formatMusicMs(ms: Long): String {
 
 /**
  * Panel musik ringkas di dalam layar game.
- * Hidden as a small music button at the top right; tapping it opens a panel
- * with title/artist, previous, play/pause, next, stop, a seek slider, and a volume slider.
+ * Tombol musik kecil (bisa digeser, posisinya tersimpan) membuka panel berisi
+ * judul/artis, previous, play/pause, next, stop, seek, volume, dan pencarian.
  */
 @Composable
 private fun InGameMusicControls(
     controller: MusicPlayerController,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     val state by controller.state.collectAsState()
     var expanded by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
+    // Posisi pusat tombol musik sebagai fraksi layar (0..1); null = kanan atas.
+    var pillPos by remember { mutableStateOf(ControlPrefs.loadMusicPillPosition(context)) }
+    var pillSize by remember { mutableStateOf(IntSize.Zero) }
+    val density = LocalDensity.current
 
-    Box(modifier) {
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        val screenW = constraints.maxWidth.coerceAtLeast(1).toFloat()
+        val screenH = constraints.maxHeight.coerceAtLeast(1).toFloat()
+        val pillW = pillSize.width.coerceAtLeast(1).toFloat()
+        val pillH = pillSize.height.coerceAtLeast(1).toFloat()
+        val centerX = ((pillPos?.first ?: 0.93f) * screenW).coerceIn(
+            pillW / 2f, (screenW - pillW / 2f).coerceAtLeast(pillW / 2f),
+        )
+        val centerY = ((pillPos?.second ?: 0.06f) * screenH).coerceIn(
+            pillH / 2f, (screenH - pillH / 2f).coerceAtLeast(pillH / 2f),
+        )
+        val marginPx = with(density) { 4.dp.toPx() }
         if (!expanded) {
             Row(
                 Modifier
-                    .padding(8.dp)
+                    .offset {
+                        IntOffset(
+                            (centerX - pillW / 2f).roundToInt(),
+                            (centerY - pillH / 2f).roundToInt(),
+                        )
+                    }
+                    .onSizeChanged { pillSize = it }
                     .clip(RoundedCornerShape(14.dp))
                     .background(Color.Black.copy(alpha = 0.62f))
-                    .clickable { expanded = true }
+                    .pointerInput(screenW, screenH) {
+                        val slop = viewConfiguration.touchSlop
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            down.consume()
+                            val startX = (pillPos?.first ?: 0.93f) * screenW
+                            val startY = (pillPos?.second ?: 0.06f) * screenH
+                            var dragging = false
+                            var totalX = 0f
+                            var totalY = 0f
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) {
+                                    change.consume()
+                                    break
+                                }
+                                val delta = change.position - change.previousPosition
+                                totalX += delta.x
+                                totalY += delta.y
+                                if (!dragging && hypot(totalX, totalY) > slop) dragging = true
+                                if (dragging) {
+                                    change.consume()
+                                    val halfW = pillSize.width / 2f
+                                    val halfH = pillSize.height / 2f
+                                    val nx = (startX + totalX).coerceIn(
+                                        halfW, (screenW - halfW).coerceAtLeast(halfW),
+                                    )
+                                    val ny = (startY + totalY).coerceIn(
+                                        halfH, (screenH - halfH).coerceAtLeast(halfH),
+                                    )
+                                    pillPos = (nx / screenW) to (ny / screenH)
+                                }
+                            }
+                            if (dragging) {
+                                pillPos?.let { ControlPrefs.saveMusicPillPosition(context, it.first, it.second) }
+                            } else {
+                                expanded = true
+                            }
+                        }
+                    }
                     .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -438,8 +548,14 @@ private fun InGameMusicControls(
                 )
             }
         } else {
+            val cardWpx = with(density) { 340.dp.toPx() }
+            val cardHpx = with(density) { 330.dp.toPx() }
+            val cardX = (centerX - cardWpx / 2f).coerceIn(0f, (screenW - cardWpx).coerceAtLeast(0f))
+            val cardY = (centerY + pillH / 2f + marginPx).coerceIn(0f, (screenH - cardHpx).coerceAtLeast(0f))
             Card(
-                Modifier.padding(8.dp).width(340.dp).heightIn(max = 330.dp),
+                Modifier
+                    .offset { IntOffset(cardX.roundToInt(), cardY.roundToInt()) }
+                    .width(340.dp).heightIn(max = 330.dp),
                 shape = RoundedCornerShape(14.dp),
                 colors = CardDefaults.cardColors(containerColor = Color.Black.copy(alpha = 0.84f)),
             ) {

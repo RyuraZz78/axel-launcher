@@ -19,6 +19,8 @@ object ControlPrefs {
     private const val KEY_LAYOUT_VERSION = "layoutVersion"
     private const val KEY_FEATURES_VERSION = "featuresVersion"
     private const val KEY_CUSTOM_BUTTONS = "customButtonsJson"
+    private const val KEY_MUSIC_X = "musicPillX"
+    private const val KEY_MUSIC_Y = "musicPillY"
     /** Versi 3: kontrol FLY & HOTBAR overlay dihapus; hotbar diketuk langsung di layar. */
     private const val LAYOUT_VERSION = 3
     private const val FEATURES_VERSION = 3
@@ -103,6 +105,23 @@ object ControlPrefs {
     fun saveCustomButtons(context: Context, buttons: List<CustomButton>) {
         prefs(context).edit()
             .putString(KEY_CUSTOM_BUTTONS, json.encodeToString(buttons.take(MAX_CUSTOM_BUTTONS)))
+            .apply()
+    }
+
+    /** Posisi pusat tombol musik dalam game (fraksi layar 0..1), null = default kanan atas. */
+    fun loadMusicPillPosition(context: Context): Pair<Float, Float>? {
+        val p = prefs(context)
+        if (!p.contains(KEY_MUSIC_X) || !p.contains(KEY_MUSIC_Y)) return null
+        val x = p.getFloat(KEY_MUSIC_X, Float.NaN)
+        val y = p.getFloat(KEY_MUSIC_Y, Float.NaN)
+        if (x.isNaN() || y.isNaN()) return null
+        return x.coerceIn(0f, 1f) to y.coerceIn(0f, 1f)
+    }
+
+    fun saveMusicPillPosition(context: Context, xFraction: Float, yFraction: Float) {
+        prefs(context).edit()
+            .putFloat(KEY_MUSIC_X, xFraction.coerceIn(0f, 1f))
+            .putFloat(KEY_MUSIC_Y, yFraction.coerceIn(0f, 1f))
             .apply()
     }
 }

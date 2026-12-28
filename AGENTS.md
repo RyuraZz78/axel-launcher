@@ -11,7 +11,7 @@ versi, atau keputusan teknis penting.**
   Kotlin + Jetpack Compose. Gaya PojavLauncher, tanpa root, semua perubahan bisa
   dibalik (tidak mengubah file sistem).
 - **Target pengguna**: HP Android 10+ (minSdk 26, targetSdk 28, compileSdk 35).
-- **Versi saat ini**: `0.9.57` (versionCode 68) — lihat `app/build.gradle.kts`.
+- **Versi saat ini**: `0.9.58` (versionCode 69) — lihat `app/build.gradle.kts`.
 - **Penyimpanan**: file Minecraft + instance disimpan di `Android/data`
   (`getExternalFilesDir(null)`), fallback `filesDir`; runtime JRE/.so tetap di
   `filesDir/runtime` (alasan dlopen). Migrasi sekali jalan dari `filesDir` lama
@@ -241,7 +241,15 @@ Lokasi data runtime: `filesDir/runtime/` (`jre8/`, `jre17/`, `jre21/`, `lwjgl-br
    `status()`, `isJvmUsed()`, `sendInput(eventType, a, b, c)`; konstanta di `InputEvent`.
    Nama simbol JNI harus cocok dengan `Java_com_axel_launcher_feature_launch_nativebridge_NativeBridge_*`
    di C++ (`nativeStartGame`, `nativeStatus`, `nativeIsJvmUsed`, `nativeSendInput`).
-7. **`GameScreen`**: `SurfaceView` + `TouchOverlay`. Drag = TOUCH_DOWN/MOVE/UP.
+7. **`GameScreen`**: `SurfaceView` + `TouchOverlay`. Kamera gaya Pojav v3:
+   delta jari relatif * sensitivitas (1.4 * 1080/tinggi layar) menggerakkan
+   kursor GLFW lewat TOUCH_MOVE (tanpa TOUCH_DOWN/TOUCH_UP saat drag); tahan
+   300 ms = tahan klik kiri (MOUSE_DOWN/UP 0), ketuk cepat <150 ms = klik kanan
+   (MOUSE_DOWN/UP 1); jumlah jari berubah = lacak ulang tanpa lompatan. Bar
+   status/Exit di atas layar DIHAPUS; saat status FINISHED GameScreen otomatis
+   memanggil onExit (kembali ke launcher); Back saat JVM berjalan membuka
+   konfirmasi keluar paksa. Tombol musik dalam game bisa digeser (posisi
+   fraksi layar disimpan di prefs axel_touch key musicPillX/musicPillY).
    Tombol overlay → keycode GLFW: JUMP 32 (Space), SNEAK 340 (Left Shift),
    SPRINT 341 (Left Ctrl), INVENTORY 69 (E), HOTBAR 49 (1), CHAT 84 (T),
    DROP 81 (Q), PAUSE 256 (Esc), PERSPECTIVE 294 (F5). Status bridge
@@ -297,7 +305,13 @@ Lokasi data runtime: `filesDir/runtime/` (`jre8/`, `jre17/`, `jre21/`, `lwjgl-br
   diuji end-to-end di perangkat.
 - Batas FPS ditulis ke options.txt instance (`maxFps`, 260 = tak terbatas)
   lewat `GameSettings.applyFpsLimit` saat game dimulai; resolusi & renderer
-  diambil dari `LaunchSettings` (prefs `axel_settings`).
+  diambil dari `LaunchSettings` (prefs `axel_settings`). Resolusi selalu
+  fullscreen: `GameSettings.effectiveFullscreenResolution(context, w, h)`
+  memakai tinggi pilihan Setting dan lebar mengikuti rasio layar perangkat
+  (landscape, dibulatkan genap, clamp 320..3840 / 240..2160); nilai efektif
+  ini dipakai untuk options.txt (`overrideWidth/Height`), argumen JVM
+  `glfwstub.windowWidth/Height`, dan env `AXEL_WINDOW_WIDTH/HEIGHT`.
+  Resolusi hanya diatur di tab Setting (kolom Width/Height di Manage dihapus).
 - AOE dihapus: tidak ada lagi `core/optimal`, `feature/dashboard`, tombol
   "Optimalkan", thermal/performance monitor, atau log `aoe-optimization.log`.
 - Login Microsoft online sudah ada (`feature/account/MicrosoftAuth.kt` +
@@ -485,6 +499,8 @@ Lokasi data runtime: `filesDir/runtime/` (`jre8/`, `jre17/`, `jre21/`, `lwjgl-br
 - 0.9.55/66: fix kompilasi CI 0.9.54 — hapus import `androidx.compose.ui.input.key.nativeKeyEvent` di `ControlPanel.kt` (Unresolved reference; `nativeKeyEvent` adalah properti anggota `KeyEvent`, bukan extension). Cek statis kurung/string seimbang; belum dikompilasi/diuji di perangkat sampai CI hijau.
 
 - 0.9.56/67: **Ikon aplikasi baru** — logo "AX" merah di kotak gelap (dari `uploads/untitled.png`) dijadikan ikon launcher: PNG legacy `mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/ic_launcher.png` + `ic_launcher_round.png` (mask lingkaran) + `ic_launcher_foreground.png` (kanvas adaptive 108dp, logo 56dp di tengah), `mipmap-anydpi-v26/ic_launcher.xml` + `ic_launcher_round.xml` (background `@color/ic_launcher_background` #F44336 + foreground), `values/colors.xml`, manifest `android:icon="@mipmap/ic_launcher"` + `android:roundIcon="@mipmap/ic_launcher_round"`; vektor lama `drawable/ic_launcher.xml` dihapus. Cek statis: XML valid, dimensi PNG sesuai; belum dikompilasi/diuji di perangkat sampai CI hijau.
+
+- 0.9.58/69: **Kamera sentuh gaya Pojav + resolusi fullscreen + tombol musik bisa digeser** — `GameScreen.kt`: handler kamera diganti dari `detectDragGestures` (TOUCH_DOWN/MOVE/UP + klik kiri saat mulai drag) menjadi `awaitEachGesture` dengan delta relatif (sensitivitas 1.4 * 1080/tinggi view), kursor GLFW persisten tak di-clamp, `TOUCH_MOVE` saja saat menggeser, restart tracking tanpa lompatan saat jumlah jari berubah, tahan 300 ms = klik kiri, ketuk cepat <150 ms (gerak ≤9dp) = klik kanan; bar status/Exit atas layar dihapus; `LaunchedEffect(finished)` otomatis `onExit()` saat JVM selesai normal; `BackHandler` mengembalikan ke launcher bila tidak berjalan atau menampilkan konfirmasi keluar paksa saat JVM berjalan; dialog fullscreen memakai `setLayout(MATCH_PARENT, MATCH_PARENT)`. `InGameMusicControls` kini panel `BoxWithConstraints` penuh dengan tombol musik yang bisa digeser (fraction posisi disimpan di `ControlPrefs.loadMusicPillPosition/saveMusicPillPosition`, prefs `axel_touch` key `musicPillX/musicPillY`), tap = buka panel, drag = pindah posisi (clamp ke layar), panel terbuka mengikuti posisi tombol. **Resolusi fullscreen**: `GameSettings.effectiveFullscreenResolution` menghitung ukuran render dari tinggi pilihan Setting + rasio layar perangkat; `GameLaunchPanel` memakainya untuk `applyWindowOptions`, `buildLaunchSpec`, dan env `AXEL_WINDOW_WIDTH/HEIGHT`; `MainActivity` Settings menampilkan render efektif fullscreen dan hanya menerima kustom tinggi (lebar mengikuti rasio layar). `ManageInstanceCard` menghapus field Width/Height (resolusi hanya di Setting; field JSON lama dipertahankan demi kompatibilitas). Cek statis kurung/string seimbang; belum dikompilasi/diuji di perangkat sampai CI hijau.
 
 - 0.9.57/68: **Fix JRE8 `libnet.so not found` saat `System.loadLibrary("nio")`** — akar masalah: `loadJreNativeLibs` di `axel_bridge.cpp` memuat semua .so JRE sekali jalan dalam urutan `readdir` acak; ELF JRE8 memakai DT_NEEDED polos (libjvm <- libverify <- libjava <- libnet <- libnio) sehingga `libnet.so`/`libnio.so` gagal di-preload bila dependensinya belum termuat dan tidak pernah dicoba ulang; JVM lalu gagal `dlopen libnio.so: library "libnet.so" not found in namespace clns-9`. Perbaikan: helper `loadJreLibsOrdered` mengurutkan library inti (`jreLibRank`: libjli, libjvm, libverify, libjava, libzip, libnet, libnio, libmanagement, libinstrument, libjsig) lalu nama lain alfabetis, mencoba `dlopen RTLD_LAZY|RTLD_GLOBAL` dalam beberapa putaran (maks 8) sampai tidak ada kemajuan, dedup path, dan mencatat kegagalan dengan `ALOGE`; `loadMinimalJreLibs` (mesin Axel) kini memuat libjli -> libjvm -> libverify -> libjava -> libnet -> libnio -> libzip dengan urutan benar; `prepareLaunch` juga preload `libfreetype.so` dari lwjgl-bridge sebelum library JRE (kebutuhan libfontmanager). Cek statis kurung/string C++ seimbang; belum dikompilasi/diuji di perangkat sampai CI hijau.
 

@@ -229,6 +229,13 @@ Ini bagian terpenting — jangan lewati sebelum menulis kode launch.
 ## 0.9.28 — Fix import MojangClient di panel Mainkan
 - Menambahkan import `MojangClient` yang hilang di `GameLaunchPanel.kt` (penyebab gagal kompilasi CI 0.9.27). Audit statis internal: import, tanda tangan fungsi, simbol JNI, dan keseimbangan kurung semua diverifikasi.
 
+## 0.9.58 — Kamera sentuh gaya Pojav, resolusi selalu fullscreen, tombol musik bisa digeser
+- Kamera di dalam game kini memakai delta relatif gaya Pojav: menggeser layar memutar kamera tanpa ikut menekan tombol serangan; tahan 300 ms = klik kiri, ketuk cepat = klik kanan.
+- Bar status/Exit di bagian atas layar dihapus. Saat game selesai/keluar normal, layar otomatis kembali ke launcher.
+- Resolusi hanya diatur di tab Setting dan selalu fullscreen: tinggi mengikuti pilihan, lebar mengikuti rasio layar perangkat.
+- Tombol musik di dalam game bisa digeser ke posisi mana pun dan posisinya diingat.
+- Catatan jujur: perubahan ini lolos cek statis; kompilasi lewat GitHub Actions dan pengujian di HP tetap diperlukan. Keluar paksa/crash JVM masih menutup proses aplikasi (batasan satu JVM per proses).
+
 ## 0.9.57 — Fix JRE8 `libnet.so not found` (pemuatan library JRE)
 - Penyebab crash JRE8 saat `System.loadLibrary("nio")`: library JRE dimuat sekali jalan dalam urutan acak, padahal `libnio.so` butuh `libnet.so`, `libnet.so` butuh `libjava.so`/`libjvm.so`, dan `libjava.so` butuh `libverify.so` + `libjvm.so`. Library yang dependensinya belum termuat gagal di-preload dan tidak dicoba lagi.
 - Sekarang library inti dimuat berurutan sesuai dependensi (libjvm dulu, lalu libverify, libjava, libzip, libnet, libnio, dst.) dan library yang gagal dicoba ulang di putaran berikutnya; kegagalan dicatat di logcat tag `AxelBridge`.

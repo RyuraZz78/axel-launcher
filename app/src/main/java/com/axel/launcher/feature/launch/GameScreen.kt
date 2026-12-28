@@ -570,7 +570,7 @@ private fun readGuiScale(gameDir: String?, winW: Int, winH: Int): Int {
     val auto = autoGuiScale(winW, winH)
     if (gameDir.isNullOrBlank()) return auto
     val options = java.io.File(gameDir, "options.txt")
-    val saved = runCatching {
+    val saved: Int? = runCatching<Int?> {
         if (!options.isFile) return@runCatching null
         options.bufferedReader().use { reader ->
             while (true) {

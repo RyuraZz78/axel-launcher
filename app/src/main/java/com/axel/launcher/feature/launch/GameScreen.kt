@@ -10,7 +10,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -354,6 +358,7 @@ private fun InGameMusicControls(
 ) {
     val state by controller.state.collectAsState()
     var expanded by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
 
     Box(modifier) {
         if (!expanded) {
@@ -378,11 +383,13 @@ private fun InGameMusicControls(
             }
         } else {
             Card(
-                Modifier.padding(8.dp).width(340.dp),
+                Modifier.padding(8.dp).width(340.dp).heightIn(max = 330.dp),
                 shape = RoundedCornerShape(14.dp),
                 colors = CardDefaults.cardColors(containerColor = Color.Black.copy(alpha = 0.84f)),
             ) {
-                Column(Modifier.padding(10.dp)) {
+                Column(
+                    Modifier.padding(10.dp).verticalScroll(rememberScrollState())
+                ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             "♪ " + (state.title ?: "Belum ada lagu"),
@@ -483,6 +490,115 @@ private fun InGameMusicControls(
                     state.error?.let { err ->
                         Spacer(Modifier.height(2.dp))
                         Text(err, color = Color(0xFFFF8A80), style = MaterialTheme.typography.labelSmall)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    // ── Cari lagu di YouTube Music langsung dari dalam game ──
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = query,
+                            onValueChange = { query = it },
+                            singleLine = true,
+                            enabled = !state.searching,
+                            placeholder = {
+                                Text(
+                                    "Cari lagu/artis…",
+                                    color = Color.White.copy(alpha = 0.6f),
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            },
+                            textStyle = MaterialTheme.typography.labelSmall.copy(color = Color.White),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White,
+                                disabledTextColor = Color.White.copy(alpha = 0.6f),
+                                cursorColor = Color.White,
+                                focusedBorderColor = Color.White,
+                                unfocusedBorderColor = Color.White.copy(alpha = 0.45f),
+                                disabledBorderColor = Color.White.copy(alpha = 0.25f),
+                                focusedContainerColor = Color.Transparent,
+                                unfocusedContainerColor = Color.Transparent,
+                                disabledContainerColor = Color.Transparent,
+                            ),
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Button(
+                            onClick = { controller.search(query) },
+                            enabled = !state.searching,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        ) { Text(if (state.searching) "…" else "Cari") }
+                    }
+                    if (state.searching) {
+                        Spacer(Modifier.height(4.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(
+                                Modifier.size(14.dp), strokeWidth = 2.dp, color = Color.White,
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                "Mencari di YouTube Music…",
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
+                    }
+                    if (state.results.isNotEmpty()) {
+                        Spacer(Modifier.height(4.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "Hasil YouTube Music (" + state.results.size + ")",
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = { controller.clearSearch() }) {
+                                Text("Tutup", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                        LazyColumn(
+                            Modifier.fillMaxWidth().heightIn(max = 150.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            itemsIndexed(
+                                state.results,
+                                key = { idx, tr -> "g:" + idx + ":" + tr.videoId },
+                            ) { _, track ->
+                                val inPlaylist = state.tracks.any { it.videoId == track.videoId }
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            track.title,
+                                            color = Color.White,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                        )
+                                        val meta = listOf(track.artist, formatMusicMs(track.durationMs))
+                                            .filter { it.isNotBlank() }
+                                            .joinToString(" · ")
+                                        Text(
+                                            meta,
+                                            color = Color.White.copy(alpha = 0.65f),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                    TextButton(
+                                        onClick = { controller.playTrack(track) },
+                                        enabled = !state.resolving,
+                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                    ) { Text("▶", color = Color.White) }
+                                    TextButton(
+                                        onClick = { controller.addToPlaylist(track) },
+                                        enabled = !inPlaylist,
+                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                    ) { Text(if (inPlaylist) "✓" else "＋", color = Color.White) }
+                                }
+                            }
+                        }
                     }
                     if (state.tracks.isNotEmpty()) {
                         Spacer(Modifier.height(2.dp))

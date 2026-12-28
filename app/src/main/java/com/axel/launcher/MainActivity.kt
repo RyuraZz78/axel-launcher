@@ -255,6 +255,7 @@ private fun AxelAppRoot(app: AxelApplication) {
                 visibleFeatures = overlayFeatures,
                 onExit = { activeGame = null },
                 modifier = Modifier.fillMaxSize(),
+                musicController = musicController,
             )
         } else Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             Row(Modifier.fillMaxWidth().weight(1f)) {

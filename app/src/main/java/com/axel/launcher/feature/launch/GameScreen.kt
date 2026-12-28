@@ -7,6 +7,7 @@ import android.view.SurfaceView
 import android.view.WindowManager
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -14,6 +15,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -28,6 +30,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.axel.launcher.feature.launch.nativebridge.NativeBridge
+import com.axel.launcher.feature.music.MusicPlayerController
 import com.axel.launcher.feature.touchcontrol.OverlayFeature
 import com.axel.launcher.feature.touchcontrol.OverlayTheme
 import com.axel.launcher.feature.touchcontrol.TouchOverlay
@@ -56,6 +59,7 @@ fun GameScreen(
     onExit: () -> Unit,
     modifier: Modifier = Modifier,
     warnings: List<String> = emptyList(),
+    musicController: MusicPlayerController? = null,
 ) {
     // Dialog layar penuh: menutupi seluruh layar (termasuk rail & bilah judul
     // launcher) dan menyembunyikan status/nav bar saat bermain.
@@ -95,6 +99,7 @@ fun GameScreen(
             onExit = onExit,
             modifier = modifier,
             warnings = warnings,
+            musicController = musicController,
         )
     }
 }
@@ -108,6 +113,7 @@ private fun GameScreenBody(
     onExit: () -> Unit,
     modifier: Modifier = Modifier,
     warnings: List<String> = emptyList(),
+    musicController: MusicPlayerController? = null,
 ) {
     val context = LocalContext.current
     var statusText by remember { mutableStateOf("Memulai bridge native…") }
@@ -251,6 +257,15 @@ private fun GameScreenBody(
             },
         )
 
+        // Kontrol musik di dalam game: tombol ♪ di kanan atas membuka panel
+        // ganti lagu, putar/jeda, berhenti, geser posisi, dan volume.
+        musicController?.let { controller ->
+            InGameMusicControls(
+                controller = controller,
+                modifier = Modifier.align(Alignment.TopEnd),
+            )
+        }
+
         // Status jujur bila bridge menolak/gagal (tidak pernah disamarkan)
         if (failed || finished) {
             Card(
@@ -311,6 +326,172 @@ private fun GameScreenBody(
                             .background(Color.Black.copy(alpha = 0.70f), RoundedCornerShape(8.dp))
                             .padding(horizontal = 8.dp, vertical = 2.dp),
                     )
+                }
+            }
+        }
+    }
+}
+
+
+/** Format durasi ms menjadi mm:ss untuk panel musik di game. */
+private fun formatMusicMs(ms: Long): String {
+    val totalSec = (ms / 1000L).coerceAtLeast(0L)
+    val m = totalSec / 60
+    val s = totalSec % 60
+    return m.toString().padStart(2, '0') + ":" + s.toString().padStart(2, '0')
+}
+
+/**
+ * Panel musik ringkas di dalam layar game.
+ * Tersembunyi sebagai tombol kecil "♪" di kanan atas; saat diketuk terbuka panel
+ * berisi judul/artis, ⏮ ganti ke lagu sebelumnya, ▶/⏸ putar-jeda, ⏭ lagu
+ * berikutnya, ⏹ berhenti, slider posisi, dan slider volume.
+ */
+@Composable
+private fun InGameMusicControls(
+    controller: MusicPlayerController,
+    modifier: Modifier = Modifier,
+) {
+    val state by controller.state.collectAsState()
+    var expanded by remember { mutableStateOf(false) }
+
+    Box(modifier) {
+        if (!expanded) {
+            Row(
+                Modifier
+                    .padding(8.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color.Black.copy(alpha = 0.62f))
+                    .clickable { expanded = true }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("♪", color = Color.White, style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    state.title?.takeIf { it.isNotBlank() } ?: "Musik",
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    modifier = Modifier.widthIn(max = 150.dp),
+                )
+            }
+        } else {
+            Card(
+                Modifier.padding(8.dp).width(340.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.Black.copy(alpha = 0.84f)),
+            ) {
+                Column(Modifier.padding(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "♪ " + (state.title ?: "Belum ada lagu"),
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = { expanded = false }) { Text("Tutup", color = Color.White) }
+                    }
+                    state.artist?.let { artist ->
+                        Text(
+                            artist,
+                            color = Color.White.copy(alpha = 0.75f),
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                        )
+                    }
+                    if (state.resolving) {
+                        Spacer(Modifier.height(4.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(
+                                Modifier.size(14.dp), strokeWidth = 2.dp, color = Color.White,
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                "Mengambil stream YouTube Music…",
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
+                    }
+                    val durSec = (state.durationMs / 1000f).coerceAtLeast(0f)
+                    val maxDur = if (durSec > 0f) durSec else 1f
+                    Slider(
+                        value = (state.positionMs / 1000f).coerceIn(0f, maxDur),
+                        onValueChange = { v -> controller.seekTo((v * 1000f).toLong()) },
+                        valueRange = 0f..maxDur,
+                        enabled = state.durationMs > 0 && !state.resolving,
+                    )
+                    Row(Modifier.fillMaxWidth()) {
+                        Text(
+                            formatMusicMs(state.positionMs),
+                            color = Color.White.copy(alpha = 0.75f),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            formatMusicMs(state.durationMs),
+                            color = Color.White.copy(alpha = 0.75f),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        val hasTracks = state.tracks.isNotEmpty()
+                        val compact = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                        OutlinedButton(
+                            onClick = { controller.prev() },
+                            enabled = hasTracks && !state.resolving,
+                            contentPadding = compact,
+                        ) { Text("⏮") }
+                        Spacer(Modifier.width(4.dp))
+                        Button(
+                            onClick = { controller.toggle() },
+                            enabled = hasTracks && !state.resolving,
+                            contentPadding = compact,
+                        ) { Text(if (state.isPlaying) "⏸" else "▶") }
+                        Spacer(Modifier.width(4.dp))
+                        OutlinedButton(
+                            onClick = { controller.next() },
+                            enabled = hasTracks && !state.resolving,
+                            contentPadding = compact,
+                        ) { Text("⏭") }
+                        Spacer(Modifier.width(4.dp))
+                        OutlinedButton(
+                            onClick = { controller.stop() },
+                            enabled = state.isPlaying || state.resolving || state.positionMs > 0,
+                            contentPadding = compact,
+                        ) { Text("⏹") }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Vol", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                        Slider(
+                            value = state.volume,
+                            onValueChange = { controller.setVolume(it) },
+                            valueRange = 0f..1f,
+                            modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
+                        )
+                        Text(
+                            (state.volume * 100).toInt().toString() + "%",
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                    state.error?.let { err ->
+                        Spacer(Modifier.height(2.dp))
+                        Text(err, color = Color(0xFFFF8A80), style = MaterialTheme.typography.labelSmall)
+                    }
+                    if (state.tracks.isNotEmpty()) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            "Playlist: " + state.tracks.size + " lagu · ganti dengan ⏮ / ⏭",
+                            color = Color.White.copy(alpha = 0.65f),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
                 }
             }
         }

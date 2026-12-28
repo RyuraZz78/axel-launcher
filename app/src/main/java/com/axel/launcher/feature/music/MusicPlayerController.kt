@@ -364,6 +364,21 @@ class MusicPlayerController(context: Context) {
         _state.update { it.copy(isPlaying = false) }
     }
 
+    /** Hentikan pemutaran (bukan sekadar jeda): stream dihentikan dan posisi kembali ke awal. */
+    fun stop() {
+        playGeneration++
+        player.stop()
+        _state.update {
+            it.copy(
+                isPlaying = false,
+                resolving = false,
+                positionMs = 0,
+                durationMs = it.tracks.getOrNull(it.currentIndex)?.durationMs ?: 0,
+                error = null,
+            )
+        }
+    }
+
     fun resume() {
         val s = _state.value
         if (s.resolving) return

@@ -229,6 +229,11 @@ Ini bagian terpenting — jangan lewati sebelum menulis kode launch.
 ## 0.9.28 — Fix import MojangClient di panel Mainkan
 - Menambahkan import `MojangClient` yang hilang di `GameLaunchPanel.kt` (penyebab gagal kompilasi CI 0.9.27). Audit statis internal: import, tanda tangan fungsi, simbol JNI, dan keseimbangan kurung semua diverifikasi.
 
+## 0.9.39 — Kontrol musik di dalam game
+- Selama bermain, tombol `♪` di kanan atas layar game membuka panel mini-player: **⏮ ganti ke lagu sebelumnya**, **▶/⏸ putar-jeda**, **⏭ lagu berikutnya**, **⏹ berhenti**, slider posisi lagu, dan slider volume.
+- Pemutaran tetap memakai YouTube Music seperti di tab Music; playlist tersimpan di prefs `axel_music`.
+- Catatan jujur: belum dikompilasi/diuji di perangkat.
+
 ## 0.9.38 — Fix kompilasi 0.9.37
 - Memperbaiki helper ikon `poly` di `TouchOverlay.kt` agar menerima daftar koordinat `vararg Float`; error `Argument type mismatch` pada ikon Attack/Jump/Sneak/Fly hilang.
 

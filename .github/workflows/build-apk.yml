@@ -74,7 +74,21 @@ jobs:
           ./gradlew --version
 
       - name: Build debug APK (compile check)
-        run: ./gradlew :app:assembleDebug --stacktrace --no-daemon
+        shell: bash
+        run: |
+          set +e
+          ./gradlew :app:assembleDebug --stacktrace --no-daemon > build.log 2>&1
+          RC=$?
+          if [ $RC -ne 0 ]; then
+            # Tampilkan baris error penting sebagai anotasi (::error::) supaya
+            # pesan kompilasi terbaca tanpa harus membuka log mentah.
+            MSG=$(grep -nE "^e: |error:|C/C\+\+.*error|What went wrong|FAILED|Unresolved reference|Type mismatch|Exception|Could not" build.log | head -n 30 | tr '\n' '|' | cut -c1-1800)
+            ESC=$(printf '%s' "$MSG" | sed 's/%/%25/g; s/\r//g')
+            echo "::error::BUILD_ERROR: $ESC"
+            tail -n 80 build.log
+            exit $RC
+          fi
+          echo "OK: APK debug berhasil dibangun."
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -83,3 +97,12 @@ jobs:
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Upload build log (jika gagal)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: axel-build-log
+          path: build.log
+          if-no-files-found: ignore
+          retention-days: 7

@@ -32,6 +32,7 @@ data class DeviceCodeInfo(
     val verificationUri: String,
     val intervalSeconds: Int,
     val expiresInSeconds: Int,
+    val verificationUriComplete: String? = null,
 )
 
 /** Akun Microsoft/Minecraft yang sudah login. Token disimpan lokal di perangkat. */
@@ -50,24 +51,30 @@ data class MicrosoftAccount(
 /**
  * Login akun Minecraft resmi lewat Microsoft.
  *
- * Alur (client ID publik launcher Minecraft 00000000402b5328):
- *  1. Device code di login.live.com (Live Connect, scope MBI_SSL) — endpoint
- *     login.microsoftonline.com/consumers menolak client ID ini (AADSTS700016).
- *  2. Polling token di login.live.com/oauth20_token.srf -> token MSA + refresh token.
- *  3. Xbox Live authenticate (RpsTicket t=..., fallback d=...).
+ * Alur (OAuth2 v2 Microsoft identity platform, device code + PKCE-free public client):
+ *  1. Device code di login.microsoftonline.com/consumers/oauth2/v2.0/devicecode
+ *     dengan client ID publik launcher Minecraft
+ *     (c36a9fb6-4f2a-41ff-90bd-ae7cc92031eb) dan scope XboxLive.SignIn
+ *     XboxLive.offline_access. Endpoint lama login.live.com/oauth20_connect.srf
+ *     dengan 00000000402b5328 tidak lagi melayani device code.
+ *  2. Polling token di login.microsoftonline.com/consumers/oauth2/v2.0/token
+ *     -> MSA access token + refresh token.
+ *  3. Xbox Live authenticate (RpsTicket d=<token>, fallback t=<token>).
  *  4. XSTS authorize untuk rp://api.minecraftservices.com/.
- *  5. login_with_xbox -> access token Minecraft, lalu ambil profil (nama + UUID).
+ *  5. Login Minecraft (endpoint launcher /launcher/login, fallback
+ *     /authentication/login_with_xbox), lalu ambil profil (nama + UUID).
  *
  * Tidak ada client secret; token hanya disimpan di SharedPreferences aplikasi.
- * Integrasi tidak resmi dan bisa berubah bila Microsoft mengubah layanan.
+ * Endpoint bisa berubah bila Microsoft mengubah layanannya.
  */
 object MicrosoftAuth {
-    const val CLIENT_ID = "00000000402b5328"
-    private const val SCOPE = "service::user.auth.xboxlive.com::MBI_SSL"
-    private const val DEVICE_CODE_URL = "https://login.live.com/oauth20_connect.srf"
-    private const val TOKEN_URL = "https://login.live.com/oauth20_token.srf"
+    const val CLIENT_ID = "c36a9fb6-4f2a-41ff-90bd-ae7cc92031eb"
+    private const val SCOPE = "XboxLive.SignIn XboxLive.offline_access"
+    private const val DEVICE_CODE_URL = "https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode"
+    private const val TOKEN_URL = "https://login.microsoftonline.com/consumers/oauth2/v2.0/token"
     private const val XBL_URL = "https://user.auth.xboxlive.com/user/authenticate"
     private const val XSTS_URL = "https://xsts.auth.xboxlive.com/xsts/authorize"
+    private const val MC_LAUNCHER_LOGIN_URL = "https://api.minecraftservices.com/launcher/login"
     private const val MC_LOGIN_URL = "https://api.minecraftservices.com/authentication/login_with_xbox"
     private const val MC_PROFILE_URL = "https://api.minecraftservices.com/minecraft/profile"
 
@@ -103,7 +110,6 @@ object MicrosoftAuth {
         val form = FormBody.Builder()
             .add("client_id", CLIENT_ID)
             .add("scope", SCOPE)
-            .add("response_type", "device_code")
             .build()
         val res = execute(Request.Builder().url(DEVICE_CODE_URL).post(form).build())
         val obj = parseObject(res.body)
@@ -122,6 +128,7 @@ object MicrosoftAuth {
                 ?: "https://www.microsoft.com/link",
             intervalSeconds = obj.str("interval")?.toIntOrNull()?.coerceIn(1, 30) ?: 5,
             expiresInSeconds = obj.str("expires_in")?.toIntOrNull()?.coerceIn(60, 3600) ?: 900,
+            verificationUriComplete = obj.str("verification_uri_complete"),
         )
     }
 
@@ -224,9 +231,10 @@ object MicrosoftAuth {
     private class XboxToken(val token: String, val uhs: String)
 
     private fun authenticateXboxLive(msaAccessToken: String): XboxToken {
-        // Token MBI_SSL memakai rps ticket "t=<token>"; sebagian akun menerima "d=".
+        // Token v2 Microsoft memakai rps ticket "d=<token>"; sebagian akun
+        // lama masih menerima "t=<token>".
         var lastError = "unknown HTTP error"
-        for (prefix in listOf("t=", "d=")) {
+        for (prefix in listOf("d=", "t=")) {
             val body = buildJsonObject {
                 put("Properties", buildJsonObject {
                     put("AuthMethod", "RPS")
@@ -236,7 +244,12 @@ object MicrosoftAuth {
                 put("RelyingParty", "http://auth.xboxlive.com")
                 put("TokenType", "JWT")
             }.toString().toRequestBody(jsonType)
-            val res = execute(Request.Builder().url(XBL_URL).post(body).header("Accept", "application/json").build())
+            val res = execute(
+                Request.Builder().url(XBL_URL).post(body)
+                    .header("Accept", "application/json")
+                    .header("x-xbl-contract-version", "1")
+                    .build()
+            )
             val obj = parseObject(res.body)
             val token = obj?.str("Token")
             val uhs = xuiUhs(obj)
@@ -262,7 +275,12 @@ object MicrosoftAuth {
             put("RelyingParty", "rp://api.minecraftservices.com/")
             put("TokenType", "JWT")
         }.toString().toRequestBody(jsonType)
-        val res = execute(Request.Builder().url(XSTS_URL).post(body).header("Accept", "application/json").build())
+        val res = execute(
+            Request.Builder().url(XSTS_URL).post(body)
+                .header("Accept", "application/json")
+                .header("x-xbl-contract-version", "1")
+                .build()
+        )
         val obj = parseObject(res.body)
         val token = obj?.str("Token")
         val uhs = xuiUhs(obj)
@@ -279,18 +297,35 @@ object MicrosoftAuth {
     }
 
     private fun loginMinecraft(xstsToken: String, uhs: String): Pair<String, Long> {
-        val body = buildJsonObject {
-            put("identityToken", "XBL3.0 x=" + uhs + ";" + xstsToken)
-        }.toString().toRequestBody(jsonType)
-        val res = execute(Request.Builder().url(MC_LOGIN_URL).post(body).header("Accept", "application/json").build())
-        val obj = parseObject(res.body)
-        val token = obj?.str("access_token")
-        if (res.code != 200 || token == null) {
-            val detail = obj?.str("errorMessage") ?: obj?.str("error") ?: ("HTTP " + res.code)
-            throw MicrosoftAuthException("Login to the Minecraft service failed (" + detail + ").")
+        val xToken = "XBL3.0 x=" + uhs + ";" + xstsToken
+        // Endpoint launcher resmi dipakai lebih dulu; fallback ke
+        // login_with_xbox lama bila endpoint itu berubah/menolak.
+        val attempts = listOf(
+            MC_LAUNCHER_LOGIN_URL to buildJsonObject {
+                put("xtoken", xToken)
+                put("platform", "PC_LAUNCHER")
+            },
+            MC_LOGIN_URL to buildJsonObject {
+                put("identityToken", xToken)
+            },
+        )
+        var detail = "unknown error"
+        for ((url, bodyObj) in attempts) {
+            val res = execute(
+                Request.Builder().url(url)
+                    .post(bodyObj.toString().toRequestBody(jsonType))
+                    .header("Accept", "application/json")
+                    .build()
+            )
+            val obj = parseObject(res.body)
+            val token = obj?.str("access_token")
+            if (res.code == 200 && obj != null && token != null) {
+                val expiresIn = obj.str("expires_in")?.toLongOrNull() ?: 86400L
+                return token to expiresIn
+            }
+            detail = obj?.str("errorMessage") ?: obj?.str("error") ?: ("HTTP " + res.code)
         }
-        val expiresIn = obj.str("expires_in")?.toLongOrNull() ?: 86400L
-        return token to expiresIn
+        throw MicrosoftAuthException("Login to the Minecraft service failed (" + detail + ").")
     }
 
     private fun fetchProfile(mcAccessToken: String): Triple<String, String, String?> {

@@ -35,6 +35,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -43,17 +44,22 @@ import kotlinx.coroutines.launch
 /**
  * Dialog login akun Minecraft:
  * - Login dengan Microsoft (device code: tampil kode + buka browser, polling otomatis).
+ * - Login dengan Ely.by (username/email + password, mendukung kode 2FA).
  * - Atau tetap main offline dengan nama player lama.
  * - Saat sudah login: tampilkan akun aktif + tombol keluar.
+ * Hanya satu akun online yang aktif (Microsoft atau Ely.by).
  */
 @Composable
 fun MicrosoftLoginDialog(
     msAccount: MicrosoftAccount?,
+    elyAccount: ElyAccount?,
     playerName: String,
     onDismiss: () -> Unit,
     onMicrosoftAccount: (MicrosoftAccount) -> Unit,
+    onElyAccount: (ElyAccount) -> Unit,
     onOfflineName: (String) -> Unit,
     onLogoutMicrosoft: () -> Unit,
+    onLogoutEly: () -> Unit,
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -67,18 +73,29 @@ fun MicrosoftLoginDialog(
     var draft by remember(playerName) { mutableStateOf(playerName) }
     var job by remember { mutableStateOf<Job?>(null) }
 
-    fun cancelLogin() {
+    // State form Ely.by (password tidak pernah disimpan di luar dialog).
+    var elyUser by remember { mutableStateOf("") }
+    var elyPass by remember { mutableStateOf("") }
+    var elyTotp by remember { mutableStateOf("") }
+    var elyBusy by remember { mutableStateOf(false) }
+    var elyNeeds2fa by remember { mutableStateOf(false) }
+    var elyError by remember { mutableStateOf<String?>(null) }
+    var elyStatus by remember { mutableStateOf<String?>(null) }
+
+    fun cancelAll() {
         job?.cancel()
         job = null
         busy = false
         device = null
         status = null
+        elyBusy = false
+        elyStatus = null
     }
 
     DisposableEffect(Unit) { onDispose { job?.cancel() } }
 
     fun startMicrosoftLogin() {
-        cancelLogin()
+        cancelAll()
         error = null
         copied = false
         busy = true
@@ -109,8 +126,52 @@ fun MicrosoftLoginDialog(
         }
     }
 
+    fun startElyLogin() {
+        cancelAll()
+        elyError = null
+        if (elyUser.isBlank() || elyPass.isEmpty()) {
+            elyError = "Enter your Ely.by username/email and password."
+            return
+        }
+        if (elyNeeds2fa && elyTotp.isBlank()) {
+            elyError = "Enter the 6-digit two-factor code from your authenticator app."
+            return
+        }
+        elyBusy = true
+        elyStatus = "Signing in to Ely.by…"
+        job = scope.launch {
+            try {
+                val account = ElyByAuth.authenticate(
+                    login = elyUser.trim(),
+                    password = elyPass,
+                    totp = if (elyNeeds2fa) elyTotp.trim() else null,
+                )
+                elyPass = ""
+                elyTotp = ""
+                elyBusy = false
+                elyStatus = null
+                onElyAccount(account)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ElyTwoFactorRequiredException) {
+                elyNeeds2fa = true
+                elyError = e.message ?: "Two-factor code required."
+                elyStatus = null
+                elyBusy = false
+            } catch (e: ElyByAuthException) {
+                elyError = e.message ?: "Ely.by login failed."
+                elyStatus = null
+                elyBusy = false
+            } catch (e: Exception) {
+                elyError = "Ely.by login failed: " + (e.message ?: "unknown error")
+                elyStatus = null
+                elyBusy = false
+            }
+        }
+    }
+
     AlertDialog(
-        onDismissRequest = { cancelLogin(); onDismiss() },
+        onDismissRequest = { cancelAll(); onDismiss() },
         title = { Text("Minecraft Account") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -122,11 +183,27 @@ fun MicrosoftLoginDialog(
                     Text("Microsoft account · online", style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(10.dp))
-                    OutlinedButton(onClick = { cancelLogin(); onLogoutMicrosoft() }) {
+                    OutlinedButton(onClick = { cancelAll(); onLogoutMicrosoft() }) {
                         Text("Sign out of Microsoft")
                     }
                     Spacer(Modifier.height(12.dp))
-                } else {
+                }
+                if (elyAccount != null) {
+                    Text("Signed in as", style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(elyAccount.username, style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold)
+                    Text("Ely.by account · online (authserver.ely.by)", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedButton(onClick = { cancelAll(); onLogoutEly() }) {
+                        Text("Sign out of Ely.by")
+                    }
+                    Spacer(Modifier.height(12.dp))
+                }
+
+                // ── Login Microsoft ──
+                if (msAccount == null) {
                     Text(
                         "Sign in with a Microsoft account that owns Minecraft: Java Edition.",
                         style = MaterialTheme.typography.bodySmall,
@@ -158,10 +235,11 @@ fun MicrosoftLoginDialog(
                                 copied = true
                             }) { Text(if (copied) "Copied" else "Copy code") }
                             OutlinedButton(onClick = {
+                                val target = code.verificationUriComplete ?: code.verificationUri
                                 val opened = runCatching {
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(code.verificationUri)))
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target)))
                                 }.isSuccess
-                                if (!opened) error = "No browser found. Open " + code.verificationUri + " manually."
+                                if (!opened) error = "No browser found. Open " + target + " manually."
                             }) { Text("Open browser") }
                         }
                     }
@@ -173,17 +251,73 @@ fun MicrosoftLoginDialog(
                             Text(status ?: "Waiting for login…", style = MaterialTheme.typography.bodySmall)
                         }
                         Spacer(Modifier.height(6.dp))
-                        TextButton(onClick = { cancelLogin() }) { Text("Cancel login") }
+                        TextButton(onClick = { cancelAll() }) { Text("Cancel login") }
+                    }
+                    error?.let {
+                        Spacer(Modifier.height(8.dp))
+                        Text(it, style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error)
                     }
                 }
 
-                error?.let {
+                // ── Login Ely.by ──
+                if (elyAccount == null) {
+                    Spacer(Modifier.height(14.dp))
+                    Text("Or login with Ely.by", style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold)
+                    Text(
+                        "Third-party account service (ely.by). Uses the official authserver.ely.by; " +
+                            "authlib-injector is added automatically when launching the game.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedTextField(
+                        value = elyUser, onValueChange = { elyUser = it },
+                        label = { Text("Ely.by username or email") }, singleLine = true,
+                        enabled = !elyBusy,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedTextField(
+                        value = elyPass, onValueChange = { elyPass = it },
+                        label = { Text("Ely.by password") }, singleLine = true,
+                        enabled = !elyBusy,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (elyNeeds2fa) {
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedTextField(
+                            value = elyTotp, onValueChange = { elyTotp = it.filter(Char::isDigit).take(8) },
+                            label = { Text("Two-factor code (authenticator app)") }, singleLine = true,
+                            enabled = !elyBusy,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                     Spacer(Modifier.height(8.dp))
-                    Text(it, style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error)
+                    if (!elyBusy) {
+                        Button(onClick = { startElyLogin() }, modifier = Modifier.fillMaxWidth()) {
+                            Text("Login with Ely.by")
+                        }
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(Modifier.size(16.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(elyStatus ?: "Signing in…", style = MaterialTheme.typography.bodySmall)
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        TextButton(onClick = { cancelAll() }) { Text("Cancel login") }
+                    }
+                    elyError?.let {
+                        Spacer(Modifier.height(8.dp))
+                        Text(it, style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error)
+                    }
                 }
 
-                if (msAccount == null) {
+                // ── Offline ──
+                if (msAccount == null && elyAccount == null) {
                     Spacer(Modifier.height(14.dp))
                     Text("Or play offline", style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold)
@@ -199,7 +333,7 @@ fun MicrosoftLoginDialog(
                     Spacer(Modifier.height(6.dp))
                     OutlinedButton(
                         onClick = {
-                            cancelLogin()
+                            cancelAll()
                             onOfflineName(draft.ifBlank { "Steve" })
                         },
                         modifier = Modifier.fillMaxWidth(),
@@ -209,7 +343,7 @@ fun MicrosoftLoginDialog(
         },
         confirmButton = {},
         dismissButton = {
-            TextButton(onClick = { cancelLogin(); onDismiss() }) { Text("Close") }
+            TextButton(onClick = { cancelAll(); onDismiss() }) { Text("Close") }
         },
     )
 }

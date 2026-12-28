@@ -229,6 +229,13 @@ Ini bagian terpenting — jangan lewati sebelum menulis kode launch.
 ## 0.9.28 — Fix import MojangClient di panel Mainkan
 - Menambahkan import `MojangClient` yang hilang di `GameLaunchPanel.kt` (penyebab gagal kompilasi CI 0.9.27). Audit statis internal: import, tanda tangan fungsi, simbol JNI, dan keseimbangan kurung semua diverifikasi.
 
+## 0.9.64 — Fix login Microsoft, skin ikut ter-update, login Ely.by, hapus Import .zip
+- **Login Microsoft diperbaiki**: memakai alur device code OAuth2 v2 resmi (`login.microsoftonline.com/consumers/oauth2/v2.0/devicecode` + `/token`) dengan client ID publik `c36a9fb6-4f2a-41ff-90bd-ae7cc92031eb` dan scope `XboxLive.SignIn XboxLive.offline_access`; XBL mencoba `d=` lalu `t=` dengan header `x-xbl-contract-version: 1`; XSTS memakai header yang sama; login Minecraft mencoba `/launcher/login` lalu fallback `/authentication/login_with_xbox`. Tombol Open browser membuka `verificationUriComplete`.
+- **Skin/avatar ikut ter-update setelah login**: `AccountSkinLoader` memuat langsung URL skin dari profil Microsoft atau Ely.by (`skinsystem.ely.by`), lalu lookup Mojang untuk akun offline; cache dibersihkan saat login/ganti akun/offline dan `PlayerSkin` memuat ulang otomatis.
+- **Login Ely.by**: form username/email + password (mendukung kode 2FA TOTP) di dialog akun; kredensial dikirim ke `authserver.ely.by`; hanya token yang disimpan (password tidak pernah disimpan). Saat bermain, authlib-injector resmi diunduh + diverifikasi SHA-256 lalu dipasang sebagai `-javaagent:<jar>=ely.by`. Akun Microsoft/Ely.by/offline saling eksklusif.
+- **Tombol Import .zip di tab Instance dihapus**.
+- Catatan jujur: lolos cek statis; kompilasi lewat GitHub Actions dan pengujian login di HP dengan akun asli tetap diperlukan.
+
 ## 0.9.63 — Deteksi menu vs in-game, hapus tombol klik kiri/kanan, auto-hide status/nav bar
 - **Deteksi menu vs game ringan**: status grab kursor GLFW dari Minecraft (via `CallbackBridge.onGrabStateChanged`) dibaca untuk membedakan menu/GUI dan in-game.
 - **Di menu bisa klik**: sentuhan langsung menggerakkan kursor ke titik sentuh lalu klik kiri; geser jari menarik kursor dengan tombol kiri tertahan sehingga semua tombol, slider, dan daftar GUI Minecraft terjangkau.

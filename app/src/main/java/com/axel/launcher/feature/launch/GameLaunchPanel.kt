@@ -14,6 +14,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.axel.launcher.core.memory.MemoryGuard
+import com.axel.launcher.feature.account.ElyAccount
+import com.axel.launcher.feature.account.ElyByAuth
 import com.axel.launcher.feature.account.MicrosoftAccount
 import com.axel.launcher.feature.account.MicrosoftAuth
 import com.axel.launcher.feature.instance.Instance
@@ -53,6 +55,8 @@ fun GameLaunchPanel(
     msAccount: MicrosoftAccount? = null,
     /** Dipanggil bila token akun diperbarui (refresh) agar root menyimpannya. */
     onAccountUpdated: ((MicrosoftAccount) -> Unit)? = null,
+    /** Akun Ely.by yang login (null = tidak memakai akun Ely.by). */
+    elyAccount: ElyAccount? = null,
     controlTheme: OverlayTheme = OverlayTheme.Minimal,
     controlFeatures: Set<OverlayFeature> = OverlayFeature.entries.toSet(),
     controlCustomButtons: List<CustomButton> = emptyList(),
@@ -84,6 +88,8 @@ fun GameLaunchPanel(
     // Akun Microsoft: token di-refresh otomatis sebelum game dimulai bila kedaluwarsa.
     var freshAccount by remember { mutableStateOf<MicrosoftAccount?>(null) }
     var refreshedFrom by remember { mutableStateOf<String?>(null) }
+    // Akun Ely.by: authlib-injector diunduh sekali saat pertama kali dipakai.
+    var injectorJar by remember { mutableStateOf<File?>(null) }
     // Laporan crash terakhir (ditulis ExitActivity / native saat JVM keluar atau gagal).
     var lastExitReport by remember { mutableStateOf<String?>(null) }
     val lastExitReportFile = File(mojangRoot.parentFile, "logs/axel-last-exit.txt")
@@ -291,6 +297,25 @@ fun GameLaunchPanel(
             ?: msAccount.takeIf { !it.isExpired }
     val accountPending = showGame && msAccount != null && resolvedAccount == null
 
+    // Sesi Ely.by: siapkan authlib-injector (sekali unduh + verifikasi SHA-256)
+    // sebelum game diluncurkan agar server online-mode Ely.by bisa dimasuki.
+    LaunchedEffect(showGame, elyAccount?.accessToken) {
+        val ely = elyAccount
+        if (!showGame || ely == null || injectorJar != null) return@LaunchedEffect
+        val result = runCatching { ElyByAuth.ensureAuthlibInjector(context) }
+        val jar = result.getOrNull()
+        if (jar != null) {
+            injectorJar = jar
+        } else {
+            val err = result.exceptionOrNull()
+            if (err !is kotlinx.coroutines.CancellationException) {
+                message = err?.message ?: "Failed to download authlib-injector for Ely.by."
+                showGame = false
+            }
+        }
+    }
+    val elyInjectorPending = showGame && elyAccount != null && injectorJar == null
+
     // Sesi Microsoft kedaluwarsa (token MC ±24 jam): perbarui dulu sebelum meluncur.
     LaunchedEffect(showGame, msAccount?.accessToken, msAccount?.expiresAt) {
         val acct = msAccount
@@ -310,7 +335,7 @@ fun GameLaunchPanel(
         }
     }
 
-    if (showGame && instance != null && status?.jvmUsed != true && !accountPending) {
+    if (showGame && instance != null && status?.jvmUsed != true && !accountPending && !elyInjectorPending) {
         val gameDir = gameDirFor?.invoke(instance.id) ?: withContextFile(instance, mojangRoot)
         val validation = LaunchProfileBuilder.build(instance, gameDir, deviceMemory ?: dummyMemory())
         val profile = validation.profile
@@ -324,17 +349,23 @@ fun GameLaunchPanel(
             )
             GameSettings.applyFpsLimit(gameDir, launchSettings.fpsLimit)
             GameSettings.applyWindowOptions(gameDir, effective.first, effective.second)
+            val activeEly = elyAccount
             val spec = runtimeManager.buildLaunchSpec(
                 profile, gameDir, instance.minecraftVersion, assetsDir,
-                username = resolvedAccount?.username ?: username,
+                username = resolvedAccount?.username ?: activeEly?.username ?: username,
                 windowWidth = effective.first,
                 windowHeight = effective.second,
                 loaderProfile = rememberLoaderProfile(instance, gameDir),
                 extraJvmArgs = instance.extraJvmArgs,
                 renderer = launchSettings.renderer,
-                accessToken = resolvedAccount?.accessToken ?: "0",
-                uuid = resolvedAccount?.uuid ?: "00000000-0000-0000-0000-000000000000",
-                userType = if (resolvedAccount != null) "msa" else "legacy",
+                accessToken = resolvedAccount?.accessToken ?: activeEly?.accessToken ?: "0",
+                uuid = resolvedAccount?.uuid ?: activeEly?.uuid ?: "00000000-0000-0000-0000-000000000000",
+                userType = when {
+                    resolvedAccount != null -> "msa"
+                    activeEly != null -> "mojang"
+                    else -> "legacy"
+                },
+                authlibInjectorJar = if (activeEly != null) injectorJar else null,
             )
             val startGame = onStartGame
             if (startGame != null) {

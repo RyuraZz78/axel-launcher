@@ -45,6 +45,8 @@ import com.axel.launcher.core.theme.DynamicColorExtractor
 import com.axel.launcher.core.theme.ExtractedPalette
 import com.axel.launcher.feature.about.AboutPanel
 import com.axel.launcher.feature.account.AccountSkinLoader
+import com.axel.launcher.feature.account.ElyAccount
+import com.axel.launcher.feature.account.ElyAccountStore
 import com.axel.launcher.feature.account.MicrosoftAccount
 import com.axel.launcher.feature.account.MicrosoftAccountStore
 import com.axel.launcher.feature.account.MicrosoftAuth
@@ -71,9 +73,6 @@ import com.axel.launcher.feature.touchcontrol.OverlayTheme
 import com.axel.launcher.feature.ui.IconLabel
 import com.axel.launcher.feature.ui.MinimalIcon
 import com.axel.launcher.feature.ui.MinimalIconKind
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /**
  * Entry activity — LANDSCAPE (dikunci lewat manifest).
@@ -190,8 +189,10 @@ private fun AxelAppRoot(app: AxelApplication) {
     val playerPrefs = remember { context.getSharedPreferences("axel_player", Context.MODE_PRIVATE) }
     var playerName by remember { mutableStateOf(playerPrefs.getString("name", "Steve") ?: "Steve") }
     var showLoginDialog by remember { mutableStateOf(false) }
-    // Akun Microsoft (online) — bila null, launcher memakai akun offline playerName.
+    // Akun Microsoft (online) — bila null, launcher memakai akun Ely.by atau offline.
     var msAccount by remember { mutableStateOf(MicrosoftAccountStore.load(context)) }
+    // Akun Ely.by (online, authserver.ely.by). Hanya satu akun online yang aktif.
+    var elyAccount by remember { mutableStateOf(ElyAccountStore.load(context)) }
     LaunchedEffect(Unit) {
         val acct = msAccount ?: return@LaunchedEffect
         if (acct.isExpired) {
@@ -201,7 +202,7 @@ private fun AxelAppRoot(app: AxelApplication) {
             }
         }
     }
-    val displayName = msAccount?.username ?: playerName
+    val displayName = msAccount?.username ?: elyAccount?.username ?: playerName
 
     // Kontrol sentuh & pengaturan peluncuran: state global agar perubahan di
     // Setting langsung dipakai saat game dimulai (resolusi, FPS, renderer, overlay).
@@ -380,11 +381,20 @@ private fun AxelAppRoot(app: AxelApplication) {
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
-                        PlayerSkin(displayName)
+                        PlayerSkin(
+                            playerName = displayName,
+                            skinUrl = msAccount?.skinUrl ?: elyAccount?.skinUrl,
+                            preferElyBy = msAccount == null && elyAccount != null,
+                            accountKey = msAccount?.uuid ?: elyAccount?.uuid,
+                        )
                         Spacer(Modifier.height(10.dp))
                         Text(displayName, style = MaterialTheme.typography.titleMedium)
                         Text(
-                            if (msAccount != null) "Microsoft account" else "Offline account",
+                            when {
+                                msAccount != null -> "Microsoft account"
+                                elyAccount != null -> "Ely.by account"
+                                else -> "Offline account"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -468,6 +478,7 @@ private fun AxelAppRoot(app: AxelApplication) {
                                             msAccount = updated
                                             MicrosoftAccountStore.save(context, updated)
                                         },
+                                        elyAccount = elyAccount,
                                         controlTheme = overlayTheme,
                                         controlFeatures = overlayFeatures,
                                         controlCustomButtons = overlayCustomButtons,
@@ -529,9 +540,14 @@ private fun AxelAppRoot(app: AxelApplication) {
                             MainTab.SETTINGS -> SettingsPanel(
                                 playerName = playerName,
                                 msAccount = msAccount,
+                                elyAccount = elyAccount,
                                 onLogoutMicrosoft = {
                                     msAccount = null
                                     MicrosoftAccountStore.clear(context)
+                                },
+                                onLogoutEly = {
+                                    elyAccount = null
+                                    ElyAccountStore.clear(context)
                                 },
                                 hasBackground = bgSource != null,
                                 onPickBackground = { pickBackground.launch(arrayOf("image/*", "video/*")) },
@@ -562,11 +578,23 @@ private fun AxelAppRoot(app: AxelApplication) {
         if (showLoginDialog) {
             MicrosoftLoginDialog(
                 msAccount = msAccount,
+                elyAccount = elyAccount,
                 playerName = playerName,
                 onDismiss = { showLoginDialog = false },
                 onMicrosoftAccount = { acct ->
                     msAccount = acct
                     MicrosoftAccountStore.save(context, acct)
+                    elyAccount = null
+                    ElyAccountStore.clear(context)
+                    AccountSkinLoader.clearCache(context, acct.username)
+                    showLoginDialog = false
+                },
+                onElyAccount = { acct ->
+                    elyAccount = acct
+                    ElyAccountStore.save(context, acct)
+                    msAccount = null
+                    MicrosoftAccountStore.clear(context)
+                    AccountSkinLoader.clearCache(context, acct.username)
                     showLoginDialog = false
                 },
                 onOfflineName = { name ->
@@ -574,11 +602,19 @@ private fun AxelAppRoot(app: AxelApplication) {
                     playerPrefs.edit().putString("name", name).apply()
                     msAccount = null
                     MicrosoftAccountStore.clear(context)
+                    elyAccount = null
+                    ElyAccountStore.clear(context)
+                    AccountSkinLoader.clearCache(context, name)
                     showLoginDialog = false
                 },
                 onLogoutMicrosoft = {
                     msAccount = null
                     MicrosoftAccountStore.clear(context)
+                    showLoginDialog = false
+                },
+                onLogoutEly = {
+                    elyAccount = null
+                    ElyAccountStore.clear(context)
                     showLoginDialog = false
                 },
             )
@@ -770,12 +806,23 @@ private val steveBoxes = listOf(
  * default / gagal mengambil, dipakai skin Steve.
  */
 @Composable
-private fun PlayerSkin(playerName: String) {
+private fun PlayerSkin(
+    playerName: String,
+    skinUrl: String? = null,
+    preferElyBy: Boolean = false,
+    accountKey: String? = null,
+) {
     val context = LocalContext.current
     val steve = remember { AccountSkinLoader.defaultSteve(context) }
     var skinBmp by remember { mutableStateOf<android.graphics.Bitmap?>(steve) }
-    LaunchedEffect(playerName) {
-        val loaded = AccountSkinLoader.load(context, playerName)
+    // Muat ulang saat nama, URL skin akun, sumber akun, atau identitas akun berubah.
+    LaunchedEffect(playerName, skinUrl, preferElyBy, accountKey) {
+        val loaded = AccountSkinLoader.load(
+            context = context,
+            playerName = playerName,
+            skinUrl = skinUrl,
+            preferElyBy = preferElyBy,
+        )
         if (loaded != null) skinBmp = loaded
     }
     val skinPixels: IntArray? = remember(skinBmp) {
@@ -793,7 +840,7 @@ private fun PlayerSkin(playerName: String) {
 
     Box(
         Modifier.size(width = 112.dp, height = 168.dp)
-            .pointerInput(playerName) {
+            .pointerInput(playerName, accountKey) {
                 detectDragGestures(
                     onDrag = { change, dragAmount ->
                         change.consume()
@@ -925,29 +972,6 @@ private fun AxelHome(
 ) {
     var showCreate by remember { mutableStateOf(false) }
     var showModpack by remember { mutableStateOf(false) }
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-
-    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri != null) {
-            scope.launch {
-                runCatching {
-                    val tmp = java.io.File(context.cacheDir, "import-" + System.currentTimeMillis() + ".zip")
-                    withContext(Dispatchers.IO) {
-                        context.contentResolver.openInputStream(uri)?.use { input ->
-                            tmp.outputStream().use { out -> input.copyTo(out, 64 * 1024) }
-                        } ?: error("Could not open the import file.")
-                        repo.importInstance(tmp)
-                    }
-                }.onSuccess { vm.refresh() }.onFailure { e ->
-                    val sel = state.selectedId
-                    if (!sel.isNullOrBlank()) {
-                        vm.markStatus(sel, com.axel.launcher.feature.instance.InstanceStatus.PERLU_PERBAIKAN, "Import failed: " + e.message)
-                    }
-                }
-            }
-        }
-    }
 
     Scaffold(
         containerColor = Color.Transparent,
@@ -971,9 +995,6 @@ private fun AxelHome(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Instance (" + state.instances.size + ")", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                 Spacer(Modifier.weight(1f))
-                OutlinedButton(onClick = { importLauncher.launch(arrayOf("application/zip", "application/octet-stream")) }) {
-                    Text("Import .zip")
-                }
             }
             Spacer(Modifier.height(8.dp))
             state.ramWarning?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall); Spacer(Modifier.height(6.dp)) }
@@ -1299,7 +1320,9 @@ private fun MusicPanel(controller: MusicPlayerController) {
 private fun SettingsPanel(
     playerName: String,
     msAccount: MicrosoftAccount?,
+    elyAccount: ElyAccount?,
     onLogoutMicrosoft: () -> Unit,
+    onLogoutEly: () -> Unit,
     hasBackground: Boolean,
     onPickBackground: () -> Unit,
     onClearBackground: () -> Unit,
@@ -1328,14 +1351,19 @@ private fun SettingsPanel(
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Player: " + (msAccount?.username ?: playerName) +
-                        if (msAccount != null) " (Microsoft)" else " (offline)",
+                    "Player: " + (msAccount?.username ?: elyAccount?.username ?: playerName) +
+                        when {
+                            msAccount != null -> " (Microsoft)"
+                            elyAccount != null -> " (Ely.by)"
+                            else -> " (offline)"
+                        },
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = onLogin) { IconLabel(MinimalIconKind.USER, "Account / Login", tint = MaterialTheme.colorScheme.onPrimary) }
                     if (msAccount != null) OutlinedButton(onClick = onLogoutMicrosoft) { Text("Sign out Microsoft") }
+                    if (elyAccount != null) OutlinedButton(onClick = onLogoutEly) { Text("Sign out Ely.by") }
                     OutlinedButton(onClick = onPickBackground) { IconLabel(MinimalIconKind.IMAGE, "Change Background", tint = MaterialTheme.colorScheme.onSurface) }
                     if (hasBackground) OutlinedButton(onClick = onClearBackground) { Text("Remove Background") }
                 }

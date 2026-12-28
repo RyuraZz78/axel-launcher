@@ -224,10 +224,14 @@ class RuntimeManager(
         loaderProfile: LoaderProfile? = null,
         extraJvmArgs: String = "",
         renderer: String = "opengles3",
-        // Kredensial akun online (Microsoft). Default = akun offline lama.
+        // Kredensial akun online (Microsoft / Ely.by). Default = akun offline lama.
         accessToken: String = "0",
         uuid: String = "00000000-0000-0000-0000-000000000000",
         userType: String = "legacy",
+        // Untuk akun Ely.by: JAR authlib-injector yang dipasang sebagai -javaagent
+        // agar authlib Minecraft memakai authserver/sessionserver Ely.by.
+        authlibInjectorJar: File? = null,
+        authlibInjectorServer: String = "ely.by",
     ): JvmLaunchSpec {
         val versionDir = File(minecraftRoot, versionId)
         val clientJar = File(versionDir, "$versionId.jar")
@@ -505,7 +509,15 @@ class RuntimeManager(
             it.startsWith("-") && !it.startsWith("--") &&
                 listOf("-Djava.home=", "-XX:").none { pp -> it.startsWith(pp) }
         }
-        val jvmArgs = baseJvmArgs + loaderJvmArgs + userJvmArgs + pojavArgs
+        val authlibArgs = if (authlibInjectorJar != null) {
+            if (authlibInjectorJar.isFile && authlibInjectorJar.length() > 0) {
+                listOf("-javaagent:" + authlibInjectorJar.absolutePath + "=" + authlibInjectorServer)
+            } else {
+                warnings += "authlib-injector jar is missing — Ely.by servers will reject the session."
+                emptyList()
+            }
+        } else emptyList()
+        val jvmArgs = baseJvmArgs + loaderJvmArgs + userJvmArgs + pojavArgs + authlibArgs
 
         // Argumen game: bentuk yang dibaca net.minecraft.client.main.Main.
         // Versi lama (<= 1.12, tanpa blok "arguments") memakai string minecraftArguments

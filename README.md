@@ -229,6 +229,13 @@ Ini bagian terpenting — jangan lewati sebelum menulis kode launch.
 ## 0.9.28 — Fix import MojangClient di panel Mainkan
 - Menambahkan import `MojangClient` yang hilang di `GameLaunchPanel.kt` (penyebab gagal kompilasi CI 0.9.27). Audit statis internal: import, tanda tangan fungsi, simbol JNI, dan keseimbangan kurung semua diverifikasi.
 
+## 0.9.67 — Klik kiri/kanan, keluar inventory, hotbar sesuai aslinya, fullscreen penuh
+- Tombol **Attack (klik kiri)** dan **Interact (klik kanan)** kembali tampil di overlay kontrol in-game.
+- Setelah masuk dunia, saat inventory/GUI terbuka tombol **Inventory** dan **Pause** tetap tampil sehingga inventory selalu bisa ditutup; di menu utama overlay tetap tersembunyi.
+- Zona ketuk hotbar disamakan dengan hotbar Minecraft asli (182×22 GUI px × GUI scale, menempel di bawah-tengah) sehingga mengetuk slot 4 memilih slot 4.
+- Game kini dirender langsung di window Activity (tanpa Dialog terpisah) dengan mode cutout penuh dan edge-to-edge, menghilangkan celah hitam di tepi layar.
+- Mitigasi game keluar sendiri: Activity tidak dibuat ulang saat konfigurasi berubah (configChanges lengkap + non-resizeable), dan JVM tidak lagi mengunci separuh heap di RAM sejak awal (-Xms kecil) untuk mengurangi risiko dibunuh sistem.
+
 ## 0.9.66 — Kontrol sentuh hanya muncul di dalam game, PLAY langsung main
 - Overlay kontrol (joystick, tombol, hotbar) kini hanya tampil saat **in-game**; di menu/GUI Minecraft kontrol disembunyikan sehingga tombol menu bebas disentuh.
 - Saat keluar dari mode in-game (mis. membuka pause/inventory), semua tombol yang masih tertahan otomatis dilepas agar tidak ada key stuck.

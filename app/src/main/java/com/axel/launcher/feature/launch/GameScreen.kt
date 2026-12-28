@@ -1,10 +1,11 @@
 package com.axel.launcher.feature.launch
 
-import android.graphics.drawable.ColorDrawable
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.os.Build
 import android.view.SurfaceHolder
 import android.view.SurfaceView
-import android.view.ViewTreeObserver
 import android.view.Window
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
@@ -35,9 +36,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -73,7 +71,9 @@ import kotlin.math.roundToInt
  *    (geser = drag kursor dengan tombol kiri tertahan) sehingga semua tombol
  *    dan slider Minecraft terjangkau.
  *  - Di in-game: geser jari hanya memutar kamera dengan delta relatif gaya
- *    Pojav (TOUCH_MOVE); ketukan tidak mengklik (tidak ada klik kiri/kanan).
+ *    Pojav (TOUCH_MOVE); klik kiri/kanan memakai tombol overlay Attack/Interact.
+ *  - Setelah masuk dunia, saat inventory/GUI terbuka hanya tombol Inventory &
+ *    Pause yang tetap tampil agar pemain selalu bisa menutup inventory.
  *  - Status bar & navigation bar disembunyikan otomatis (immersive sticky)
  *    dan disembunyikan ulang bila muncul lagi.
  *  - Tombol overlay meneruskan KEY_DOWN/KEY_UP (keycode GLFW) ke bridge.
@@ -91,74 +91,67 @@ fun GameScreen(
     musicController: MusicPlayerController? = null,
     customButtons: List<CustomButton> = emptyList(),
 ) {
-    // Dialog layar penuh: menutupi seluruh layar (termasuk rail & bilah judul
-    // launcher) dan menyembunyikan status/nav bar saat bermain.
-    Dialog(
-        onDismissRequest = { /* tidak ditutup lewat Back; keluar lewat tombol Keluar */ },
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
-            dismissOnBackPress = true, // Back ditelan agar tidak menutup activity saat bermain
-            dismissOnClickOutside = false,
-        ),
-    ) {
-        val view = LocalView.current
-        DisposableEffect(Unit) {
-            val window = (view.parent as? DialogWindowProvider)?.window
-            var focusListener: ViewTreeObserver.OnWindowFocusChangeListener? = null
-            if (window != null) {
-                window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.BLACK))
-                window.setLayout(
-                    WindowManager.LayoutParams.MATCH_PARENT,
-                    WindowManager.LayoutParams.MATCH_PARENT,
-                )
-                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or WindowManager.LayoutParams.FLAG_FULLSCREEN)
-                WindowCompat.setDecorFitsSystemWindows(window, false)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    val attrs = window.attributes
-                    attrs.layoutInDisplayCutoutMode =
-                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-                    window.attributes = attrs
+    // Dirender langsung di window Activity (root launcher tidak dikomposisi
+    // saat bermain). Tanpa Dialog terpisah: SurfaceView mengisi seluruh layar
+    // termasuk area cutout sehingga tidak ada celah hitam di tepi layar.
+    val context = LocalContext.current
+    DisposableEffect(Unit) {
+        val window = findActivity(context)?.window
+        var prevCutout = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+        var prevSoftInput = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_UNSPECIFIED
+        if (window != null) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+            prevSoftInput = window.attributes.softInputMode
+            // Keyboard pencarian musik tidak boleh mengubah ukuran permukaan game.
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val attrs = window.attributes
+                prevCutout = attrs.layoutInDisplayCutoutMode
+                attrs.layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                } else {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
                 }
-                hideSystemBars(window)
-                window.decorView.post { hideSystemBars(window) }
-                // Fokus kembali / status bar atau navbar muncul lagi (edge swipe,
-                // keyboard, notifikasi) -> sembunyikan ulang otomatis.
-                val listener = ViewTreeObserver.OnWindowFocusChangeListener { hasFocus ->
-                    if (hasFocus) hideSystemBars(window)
-                }
-                focusListener = listener
-                window.decorView.viewTreeObserver.addOnWindowFocusChangeListener(listener)
-                ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { _, insets ->
-                    if (insets.isVisible(WindowInsetsCompat.Type.systemBars())) {
-                        window.decorView.post { hideSystemBars(window) }
-                    }
-                    insets
-                }
+                window.attributes = attrs
             }
-            onDispose {
-                if (window != null) {
-                    runCatching {
-                        focusListener?.let {
-                            window.decorView.viewTreeObserver.removeOnWindowFocusChangeListener(it)
-                        }
-                        ViewCompat.setOnApplyWindowInsetsListener(window.decorView, null)
+            hideSystemBars(window)
+            window.decorView.post { hideSystemBars(window) }
+            ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { _, insets ->
+                if (insets.isVisible(WindowInsetsCompat.Type.systemBars())) {
+                    window.decorView.post { hideSystemBars(window) }
+                }
+                insets
+            }
+        }
+        onDispose {
+            if (window != null) {
+                runCatching {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    window.setSoftInputMode(prevSoftInput)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        val attrs = window.attributes
+                        attrs.layoutInDisplayCutoutMode = prevCutout
+                        window.attributes = attrs
                     }
+                    WindowCompat.setDecorFitsSystemWindows(window, true)
+                    ViewCompat.setOnApplyWindowInsetsListener(window.decorView, null)
+                    hideSystemBars(window)
                 }
             }
         }
-        GameScreenBody(
-            args = args,
-            env = env,
-            theme = theme,
-            visibleFeatures = visibleFeatures,
-            onExit = onExit,
-            modifier = modifier,
-            warnings = warnings,
-            musicController = musicController,
-            customButtons = customButtons,
-        )
     }
+    GameScreenBody(
+        args = args,
+        env = env,
+        theme = theme,
+        visibleFeatures = visibleFeatures,
+        onExit = onExit,
+        modifier = modifier,
+        warnings = warnings,
+        musicController = musicController,
+        customButtons = customButtons,
+    )
 }
 
 /** Sembunyikan status bar & navigation bar dengan perilaku immersive sticky. */
@@ -187,8 +180,18 @@ private fun GameScreenBody(
     var showExitConfirm by remember { mutableStateOf(false) }
     // Status grab kursor untuk UI Compose (zona hotbar hanya aktif in-game).
     var inGame by remember { mutableStateOf(CallbackBridge.isCursorGrabbed()) }
+    // True setelah pemain pernah masuk ke dunia: saat inventory/GUI terbuka,
+    // tombol Inventory & Pause tetap ditampilkan agar inventory bisa ditutup.
+    var enteredWorld by remember { mutableStateOf(false) }
     val winW = env["AXEL_WINDOW_WIDTH"]?.toIntOrNull()?.coerceIn(2, 8192) ?: 1280
     val winH = env["AXEL_WINDOW_HEIGHT"]?.toIntOrNull()?.coerceIn(2, 8192) ?: 720
+    // Hotbar Minecraft asli: 182 x 22 GUI px dikali GUI scale (options.txt
+    // guiScale, 0 = auto) dibagi ukuran jendela game.
+    val guiScale = remember(winW, winH, env["AXEL_GAME_DIR"]) {
+        readGuiScale(env["AXEL_GAME_DIR"], winW, winH)
+    }
+    val hotbarWidthFraction = (182f * guiScale / winW.toFloat()).coerceIn(0.05f, 1f)
+    val hotbarHeightFraction = (22f * guiScale / winH.toFloat()).coerceIn(0.02f, 1f)
 
     // Kursor GLFW bersama untuk semua sumber gerak kamera (area layar kosong
     // maupun jari yang sedang menahan tombol kontrol) agar tidak saling lompat.
@@ -227,6 +230,7 @@ private fun GameScreenBody(
             val s = NativeBridge.status()
             if (s.isNotBlank() && s != "Siap." && s != "Ready.") statusText = s
             inGame = CallbackBridge.isCursorGrabbed()
+            if (inGame) enteredWorld = true
             delay(200)
         }
     }
@@ -345,6 +349,8 @@ private fun GameScreenBody(
         // Arah gerak aktif dari joystick/d-pad (keycode GLFW: W A S D).
         val moveKeys = remember { mutableSetOf<Int>() }
         val pressedOverlayKeys = remember { mutableSetOf<Int>() }
+        // Tombol mouse (0 = kiri/Attack, 1 = kanan/Interact) yang masih ditekan.
+        val pressedMouseButtons = remember { mutableSetOf<Float>() }
         fun updateMoveKeys(dx: Float, dy: Float) {
             val desired = mutableSetOf<Int>()
             if (dx < -0.35f) desired += 65   // A
@@ -369,23 +375,55 @@ private fun GameScreenBody(
                     NativeBridge.sendInput(NativeBridge.InputEvent.KEY_UP, code.toFloat(), 0f, 0f)
                 }
                 pressedOverlayKeys.clear()
+                pressedMouseButtons.toList().forEach { button ->
+                    NativeBridge.sendInput(NativeBridge.InputEvent.MOUSE_UP, button, 0f, 0f)
+                }
+                pressedMouseButtons.clear()
                 updateMoveKeys(0f, 0f)
             }
         }
+        // Lepas semua input yang masih tertahan bila GameScreen dilepas.
+        DisposableEffect(Unit) {
+            onDispose {
+                runCatching {
+                    pressedOverlayKeys.forEach { code ->
+                        NativeBridge.sendInput(NativeBridge.InputEvent.KEY_UP, code.toFloat(), 0f, 0f)
+                    }
+                    pressedMouseButtons.forEach { button ->
+                        NativeBridge.sendInput(NativeBridge.InputEvent.MOUSE_UP, button, 0f, 0f)
+                    }
+                    moveKeys.forEach { code ->
+                        NativeBridge.sendInput(NativeBridge.InputEvent.KEY_UP, code.toFloat(), 0f, 0f)
+                    }
+                }
+            }
+        }
 
-        // Overlay sentuh hanya tampil saat in-game: di menu/GUI Minecraft
-        // kontrol disembunyikan agar tidak menutupi tombol GUI dan sentuhan
-        // langsung diteruskan ke game.
-        if (inGame) {
+        // Di menu utama Minecraft overlay penuh disembunyikan. Setelah pernah
+        // masuk dunia, saat inventory/GUI terbuka hanya tombol Inventory dan
+        // Pause yang tampil agar pemain bisa keluar dari inventory kapan saja.
+        val guiExitOnly = enteredWorld && !inGame
+        if (inGame || guiExitOnly) {
         // Overlay sentuh aktif — event diteruskan ke bridge, BUKAN hilang.
         TouchOverlay(
             theme = theme,
-            visibleFeatures = visibleFeatures,
+            visibleFeatures = if (inGame) visibleFeatures else setOf(
+                OverlayFeature.INVENTORY, OverlayFeature.PAUSE,
+            ),
             onButton = { feature, pressed ->
                 when (feature) {
                     // Gerak & hotbar ditangani lewat onJoystick/onHotbarSlot.
                     OverlayFeature.JOYSTICK, OverlayFeature.DPAD,
                     OverlayFeature.CAMERA_GESTURE -> Unit
+                    OverlayFeature.ATTACK, OverlayFeature.INTERACT -> {
+                        // Klik kiri (Attack) / klik kanan (Interact) di posisi kursor.
+                        val button = if (feature == OverlayFeature.ATTACK) 0f else 1f
+                        if (pressed) pressedMouseButtons.add(button) else pressedMouseButtons.remove(button)
+                        NativeBridge.sendInput(
+                            if (pressed) NativeBridge.InputEvent.MOUSE_DOWN else NativeBridge.InputEvent.MOUSE_UP,
+                            button, 0f, 0f,
+                        )
+                    }
                     else -> {
                         // Keycode GLFW (dipakai LWJGL/Pojav).
                         val code: Int? = when (feature) {
@@ -411,7 +449,7 @@ private fun GameScreenBody(
                     }
                 }
             },
-            customButtons = customButtons,
+            customButtons = if (inGame) customButtons else emptyList(),
             onCustomButton = { btn, pressed ->
                 if (btn.keyCode > 0) {
                     if (pressed) pressedOverlayKeys.add(btn.keyCode) else pressedOverlayKeys.remove(btn.keyCode)
@@ -432,6 +470,8 @@ private fun GameScreenBody(
             // Di menu, zona transparan hotbar bawah-tengah dimatikan agar
             // sentuhan lolos ke tombol Minecraft (Create New World, Cancel, dll).
             hotbarTapEnabled = inGame,
+            hotbarWidthFraction = hotbarWidthFraction,
+            hotbarHeightFraction = hotbarHeightFraction,
         )
         }
 
@@ -504,6 +544,45 @@ private fun GameScreenBody(
     }
 }
 
+
+/** Cari Activity induk dari Context (Compose LocalContext bisa berupa wrapper). */
+private fun findActivity(context: Context?): Activity? {
+    var ctx = context
+    while (ctx is ContextWrapper) {
+        if (ctx is Activity) return ctx
+        ctx = ctx.baseContext
+    }
+    return null
+}
+
+/**
+ * Skala GUI otomatis Minecraft: skala bulat terbesar yang masih memenuhi
+ * lebar >= 320 dan tinggi >= 240 GUI px (logika vanilla calculateScale).
+ */
+private fun autoGuiScale(winW: Int, winH: Int): Int {
+    var scale = 1
+    while (winW / (scale + 1) >= 320 && winH / (scale + 1) >= 240) scale++
+    return scale
+}
+
+/** Baca guiScale dari options.txt instance (0/tidak ada = auto). */
+private fun readGuiScale(gameDir: String?, winW: Int, winH: Int): Int {
+    val auto = autoGuiScale(winW, winH)
+    if (gameDir.isNullOrBlank()) return auto
+    val options = java.io.File(gameDir, "options.txt")
+    val saved = runCatching {
+        if (!options.isFile) return@runCatching null
+        options.bufferedReader().use { reader ->
+            while (true) {
+                val line = reader.readLine() ?: return@use null
+                if (line.startsWith("guiScale:")) {
+                    return@use line.substringAfter("guiScale:").trim().toIntOrNull()
+                }
+            }
+        }
+    }.getOrNull()
+    return if (saved != null && saved > 0) saved.coerceIn(1, 16) else auto
+}
 
 /** Format durasi ms menjadi mm:ss untuk panel musik di game. */
 private fun formatMusicMs(ms: Long): String {

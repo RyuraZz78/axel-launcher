@@ -33,7 +33,9 @@ object LaunchProfileBuilder {
         val heap = RamPreset.resolve(instance.allocatedRamMb, device)
         MemoryGuard.validate(heap, device)?.let { return LaunchValidation(null, it) }
         val args = listOf(
-            "-Xms" + (heap / 2) + "M",
+            // Xms kecil: tidak langsung mengunci separuh heap di RAM (mengurangi
+            // risiko proses dibunuh LMK Android saat bermain).
+            "-Xms" + minOf(256, (heap / 4).coerceAtLeast(64)) + "M",
             "-Xmx" + heap + "M",
             "-Djava.library.path=" + File(gameDir, "natives").absolutePath,
         ) + gameArgs(instance, gameDir)

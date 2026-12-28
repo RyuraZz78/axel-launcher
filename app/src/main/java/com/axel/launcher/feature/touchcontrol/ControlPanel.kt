@@ -687,6 +687,8 @@ private fun featureLabel(f: OverlayFeature): String = when (f) {
     OverlayFeature.JUMP -> "Jump"
     OverlayFeature.SNEAK -> "Sneak"
     OverlayFeature.SPRINT -> "Sprint"
+    OverlayFeature.ATTACK -> "Attack (left click)"
+    OverlayFeature.INTERACT -> "Interact (right click)"
     OverlayFeature.CAMERA_GESTURE -> "Camera Gesture"
     OverlayFeature.INVENTORY -> "Inventory"
     OverlayFeature.CHAT -> "Chat (T)"

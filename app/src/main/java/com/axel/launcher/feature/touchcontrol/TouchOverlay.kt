@@ -77,6 +77,13 @@ fun TouchOverlay(
      * di bagian bawah-tengah layar (mis. Create New World / Cancel).
      */
     hotbarTapEnabled: Boolean = true,
+    /**
+     * Geometri hotbar Minecraft asli sebagai fraksi layar (182 x 22 GUI
+     * pixel dikali GUI scale dibagi ukuran jendela game). Nilai 0 = pakai
+     * fallback lama 58% lebar x 12% tinggi.
+     */
+    hotbarWidthFraction: Float = 0f,
+    hotbarHeightFraction: Float = 0f,
     /** Tombol kustom buatan pengguna (label + keybind sendiri). */
     customButtons: List<CustomButton> = emptyList(),
     /** Tombol kustom ditekan/dilepas; keybind dikirim ke game oleh pemanggil. */
@@ -143,15 +150,21 @@ fun TouchOverlay(
         // Hanya saat in-game; di menu zona ini akan memblokir tombol GUI
         // seperti Create New World dan Cancel yang berada di bawah-tengah.
         if (onHotbarSlot != null && onMove == null && hotbarTapEnabled) {
+            // Hotbar Minecraft: 182 GUI px lebar (1 px tepi + 9 slot x 20 px + 1 px)
+            // dan 22 GUI px tinggi, menempel di tepi bawah-tengah layar. Posisi
+            // ketukan dipetakan ke slot yang sama persis seperti slot aslinya.
+            val wFrac = if (hotbarWidthFraction > 0f) hotbarWidthFraction.coerceIn(0.05f, 1f) else 0.58f
+            val hFrac = if (hotbarHeightFraction > 0f) hotbarHeightFraction.coerceIn(0.02f, 1f) else 0.12f
             Box(
                 Modifier
                     .align(Alignment.BottomCenter)
-                    .offset(y = -(maxH * 0.012f))
-                    .fillMaxWidth(0.58f)
-                    .fillMaxHeight(0.12f)
+                    .fillMaxWidth(wFrac)
+                    .fillMaxHeight(hFrac)
                     .pointerInput(onHotbarSlot) {
                         detectTapGestures { off ->
-                            val slot = ((off.x / size.width.coerceAtLeast(1)) * 9f).toInt().coerceIn(0, 8) + 1
+                            val w = size.width.coerceAtLeast(1).toFloat()
+                            val guiX = (off.x / w) * 182f
+                            val slot = ((guiX - 1f) / 20f).toInt().coerceIn(0, 8) + 1
                             onHotbarSlot(slot)
                         }
                     },
@@ -467,6 +480,22 @@ private fun OverlayIcon(feature: OverlayFeature, color: Color, modifier: Modifie
                     line(-0.08f, 0f, -0.36f, 0.30f)
                     line(0.02f, -0.30f, 0.30f, 0f)
                     line(0.30f, 0f, 0.02f, 0.30f)
+                }
+                OverlayFeature.ATTACK -> {
+                    // Pedang: bilah diagonal, pelindung, gagang, ujung.
+                    poly(0.42f, -0.44f, 0.34f, -0.20f, 0.10f, 0.04f, -0.10f, -0.16f, 0.14f, -0.40f)
+                    line(-0.22f, -0.10f, 0.02f, 0.14f, s * 0.10f)
+                    line(-0.16f, 0.08f, -0.40f, 0.32f, s * 0.11f)
+                    drawCircle(color, s * 0.065f, p(-0.42f, 0.34f))
+                }
+                OverlayFeature.INTERACT -> {
+                    // Bidikan: empat garis pendek mengarah ke tengah + titik pusat.
+                    val w = s * 0.10f
+                    line(-0.40f, 0f, -0.14f, 0f, w)
+                    line(0.40f, 0f, 0.14f, 0f, w)
+                    line(0f, -0.40f, 0f, -0.14f, w)
+                    line(0f, 0.40f, 0f, 0.14f, w)
+                    drawCircle(color, s * 0.09f, Offset(cx, cy))
                 }
                 OverlayFeature.JUMP -> {
                     // Panah atas + garis bawah.

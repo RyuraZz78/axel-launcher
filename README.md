@@ -229,6 +229,9 @@ Ini bagian terpenting — jangan lewati sebelum menulis kode launch.
 ## 0.9.28 — Fix import MojangClient di panel Mainkan
 - Menambahkan import `MojangClient` yang hilang di `GameLaunchPanel.kt` (penyebab gagal kompilasi CI 0.9.27). Audit statis internal: import, tanda tangan fungsi, simbol JNI, dan keseimbangan kurung semua diverifikasi.
 
+## 0.9.38 — Fix kompilasi 0.9.37
+- Memperbaiki helper ikon `poly` di `TouchOverlay.kt` agar menerima daftar koordinat `vararg Float`; error `Argument type mismatch` pada ikon Attack/Jump/Sneak/Fly hilang.
+
 ## 0.9.37 — Perbaikan peluncuran, kontrol gaya Bedrock, Music scrollable, skin Steve resmi
 - **Peluncuran**: default engine diganti ke VMLauncher Pojav asli (JLI_Launch + `-cp` standar) untuk mengatasi "GAGAL: kelas utama net.minecraft.client.main.Main tidak ditemukan di classpath"; mesin Axel tetap tersedia sebagai opt-in (`AXEL_ENGINE=axel`).
 - **Overlay kontrol** mengikuti gambar referensi: joystick kotak besar di kiri, tombol ikon **Sprint (>>)**, **Attack (pedang)**, **Jump (↑)**, **Sneak (↓)**, **Interact (bidik)** di kanan, hotbar **1–9** di bawah. Joystick/d-pad kini benar-benar menggerakkan W/A/S/D, Attack = klik kiri mouse, Interact = klik kanan mouse (event mouse baru di bridge). Tombol lama (Fly, Inventory, D-Pad, dll) tetap ada dan bisa diaktifkan lewat menu Kontrol.

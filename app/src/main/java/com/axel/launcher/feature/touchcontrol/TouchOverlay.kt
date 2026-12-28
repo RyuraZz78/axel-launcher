@@ -409,11 +409,13 @@ private fun OverlayIcon(feature: OverlayFeature, color: Color, modifier: Modifie
             fun line(x1: Float, y1: Float, x2: Float, y2: Float, width: Float = s * 0.11f) {
                 drawLine(color, p(x1, y1), p(x2, y2), strokeWidth = width, cap = StrokeCap.Round)
             }
-            fun poly(points: List<Pair<Float, Float>>) {
+            fun poly(vararg pts: Float) {
                 val path = Path().apply {
-                    points.forEachIndexed { idx, (x, y) ->
-                        val o = p(x, y)
+                    var idx = 0
+                    while (idx + 1 < pts.size) {
+                        val o = p(pts[idx], pts[idx + 1])
                         if (idx == 0) moveTo(o.x, o.y) else lineTo(o.x, o.y)
+                        idx += 2
                     }
                     close()
                 }
@@ -429,26 +431,26 @@ private fun OverlayIcon(feature: OverlayFeature, color: Color, modifier: Modifie
                 }
                 OverlayFeature.ATTACK -> {
                     // Pedang: bilah diagonal, pelindung, gagang, ujung.
-                    poly(listOf(0.42f, -0.44f, 0.34f, -0.20f, 0.10f, 0.04f, -0.10f, -0.16f, 0.14f, -0.40f))
+                    poly(0.42f, -0.44f, 0.34f, -0.20f, 0.10f, 0.04f, -0.10f, -0.16f, 0.14f, -0.40f)
                     line(-0.22f, -0.10f, 0.02f, 0.14f, s * 0.10f)
                     line(-0.16f, 0.08f, -0.40f, 0.32f, s * 0.11f)
                     drawCircle(color, s * 0.065f, p(-0.42f, 0.34f))
                 }
                 OverlayFeature.JUMP -> {
                     // Panah atas + garis bawah.
-                    poly(listOf(
+                    poly(
                         0f, -0.44f, 0.34f, -0.08f, 0.14f, -0.08f, 0.14f, 0.20f,
                         -0.14f, 0.20f, -0.14f, -0.08f, -0.34f, -0.08f,
-                    ))
+                    )
                     line(-0.36f, 0.40f, 0.36f, 0.40f, s * 0.10f)
                 }
                 OverlayFeature.SNEAK -> {
                     // Panah bawah + garis atas.
                     line(-0.36f, -0.40f, 0.36f, -0.40f, s * 0.10f)
-                    poly(listOf(
+                    poly(
                         0f, 0.44f, 0.34f, 0.08f, 0.14f, 0.08f, 0.14f, -0.20f,
                         -0.14f, -0.20f, -0.14f, 0.08f, -0.34f, 0.08f,
-                    ))
+                    )
                 }
                 OverlayFeature.INTERACT -> {
                     // Bidikan: empat garis pendek mengarah ke tengah + titik pusat.
@@ -461,10 +463,10 @@ private fun OverlayIcon(feature: OverlayFeature, color: Color, modifier: Modifie
                 }
                 OverlayFeature.FLY -> {
                     // Sayap/roket naik sederhana: panah atas dengan garis sayap.
-                    poly(listOf(
+                    poly(
                         0f, -0.42f, 0.28f, -0.10f, 0.10f, -0.10f, 0.10f, 0.26f,
                         -0.10f, 0.26f, -0.10f, -0.10f, -0.28f, -0.10f,
-                    ))
+                    )
                     line(-0.40f, 0.14f, -0.22f, 0.36f, s * 0.09f)
                     line(0.40f, 0.14f, 0.22f, 0.36f, s * 0.09f)
                 }

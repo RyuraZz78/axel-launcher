@@ -11,7 +11,7 @@ versi, atau keputusan teknis penting.**
   Kotlin + Jetpack Compose. Gaya PojavLauncher, tanpa root, semua perubahan bisa
   dibalik (tidak mengubah file sistem).
 - **Target pengguna**: HP Android 10+ (minSdk 26, targetSdk 28, compileSdk 35).
-- **Versi saat ini**: `0.9.56` (versionCode 67) — lihat `app/build.gradle.kts`.
+- **Versi saat ini**: `0.9.57` (versionCode 68) — lihat `app/build.gradle.kts`.
 - **Penyimpanan**: file Minecraft + instance disimpan di `Android/data`
   (`getExternalFilesDir(null)`), fallback `filesDir`; runtime JRE/.so tetap di
   `filesDir/runtime` (alasan dlopen). Migrasi sekali jalan dari `filesDir` lama
@@ -485,6 +485,8 @@ Lokasi data runtime: `filesDir/runtime/` (`jre8/`, `jre17/`, `jre21/`, `lwjgl-br
 - 0.9.55/66: fix kompilasi CI 0.9.54 — hapus import `androidx.compose.ui.input.key.nativeKeyEvent` di `ControlPanel.kt` (Unresolved reference; `nativeKeyEvent` adalah properti anggota `KeyEvent`, bukan extension). Cek statis kurung/string seimbang; belum dikompilasi/diuji di perangkat sampai CI hijau.
 
 - 0.9.56/67: **Ikon aplikasi baru** — logo "AX" merah di kotak gelap (dari `uploads/untitled.png`) dijadikan ikon launcher: PNG legacy `mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/ic_launcher.png` + `ic_launcher_round.png` (mask lingkaran) + `ic_launcher_foreground.png` (kanvas adaptive 108dp, logo 56dp di tengah), `mipmap-anydpi-v26/ic_launcher.xml` + `ic_launcher_round.xml` (background `@color/ic_launcher_background` #F44336 + foreground), `values/colors.xml`, manifest `android:icon="@mipmap/ic_launcher"` + `android:roundIcon="@mipmap/ic_launcher_round"`; vektor lama `drawable/ic_launcher.xml` dihapus. Cek statis: XML valid, dimensi PNG sesuai; belum dikompilasi/diuji di perangkat sampai CI hijau.
+
+- 0.9.57/68: **Fix JRE8 `libnet.so not found` saat `System.loadLibrary("nio")`** — akar masalah: `loadJreNativeLibs` di `axel_bridge.cpp` memuat semua .so JRE sekali jalan dalam urutan `readdir` acak; ELF JRE8 memakai DT_NEEDED polos (libjvm <- libverify <- libjava <- libnet <- libnio) sehingga `libnet.so`/`libnio.so` gagal di-preload bila dependensinya belum termuat dan tidak pernah dicoba ulang; JVM lalu gagal `dlopen libnio.so: library "libnet.so" not found in namespace clns-9`. Perbaikan: helper `loadJreLibsOrdered` mengurutkan library inti (`jreLibRank`: libjli, libjvm, libverify, libjava, libzip, libnet, libnio, libmanagement, libinstrument, libjsig) lalu nama lain alfabetis, mencoba `dlopen RTLD_LAZY|RTLD_GLOBAL` dalam beberapa putaran (maks 8) sampai tidak ada kemajuan, dedup path, dan mencatat kegagalan dengan `ALOGE`; `loadMinimalJreLibs` (mesin Axel) kini memuat libjli -> libjvm -> libverify -> libjava -> libnet -> libnio -> libzip dengan urutan benar; `prepareLaunch` juga preload `libfreetype.so` dari lwjgl-bridge sebelum library JRE (kebutuhan libfontmanager). Cek statis kurung/string C++ seimbang; belum dikompilasi/diuji di perangkat sampai CI hijau.
 
 ## 9. Alur Update di Folder Lokal
 

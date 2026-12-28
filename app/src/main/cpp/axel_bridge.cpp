@@ -569,8 +569,82 @@ static std::string getEnvString(const char *key) {
     return v ? std::string(v) : std::string();
 }
 
+// Nama dasar file (tanpa folder) untuk penilaian prioritas pemuatan.
+static std::string baseName(const std::string &path) {
+    size_t slash = path.rfind('/');
+    return slash == std::string::npos ? path : path.substr(slash + 1);
+}
+
+// Prioritas library inti JRE. Urutan ini penting karena ELF DT_NEEDED polos
+// (tanpa RPATH/$ORIGIN) hanya bisa diresolusi Android linker bila library
+// yang dibutuhkan sudah termuat di namespace proses. Contoh JRE8:
+// libjvm <- libverify <- libjava <- libnet <- libnio (libnio.so butuh
+// libnet.so; tanpa libnet preload, System.loadLibrary("nio") di JVM gagal
+// dengan 'library "libnet.so" not found in namespace ...').
+static int jreLibRank(const std::string &path) {
+    static const char *priority[] = {
+        "libjli.so", "libjvm.so", "libverify.so", "libjava.so",
+        "libzip.so", "libnet.so", "libnio.so", "libmanagement.so",
+        "libinstrument.so", "libjsig.so",
+    };
+    std::string base = baseName(path);
+    for (int i = 0; i < (int) (sizeof(priority) / sizeof(priority[0])); ++i) {
+        if (base == priority[i]) return i;
+    }
+    return 1000;
+}
+
+// Muat daftar .so JRE secara berurutan dan berulang: satu putaran bisa gagal
+// untuk library yang dependensinya belum termuat (urutan readdir acak), jadi
+// library yang gagal dicoba lagi pada putaran berikutnya selama ada kemajuan.
+static void loadJreLibsOrdered(const std::vector<std::string> &paths, const char *tag) {
+    std::vector<std::string> pending;
+    for (auto &p : paths) {
+        if (!fileExists(p)) continue;
+        bool dup = false;
+        for (auto &q : pending) {
+            if (q == p) { dup = true; break; }
+        }
+        if (!dup) pending.push_back(p);
+    }
+    std::sort(pending.begin(), pending.end(), [](const std::string &a, const std::string &b) {
+        int ra = jreLibRank(a), rb = jreLibRank(b);
+        if (ra != rb) return ra < rb;
+        return a < b;
+    });
+    std::vector<std::string> lastErrors;
+    int loaded = 0;
+    for (int pass = 0; pass < 8 && !pending.empty(); ++pass) {
+        std::vector<std::string> failed;
+        std::vector<std::string> errors;
+        bool progress = false;
+        for (auto &p : pending) {
+            void *h = dlopen(p.c_str(), RTLD_LAZY | RTLD_GLOBAL);
+            if (h) {
+                progress = true;
+                loaded++;
+            } else {
+                const char *e = dlerror();
+                failed.push_back(p);
+                errors.push_back(e ? e : "?");
+            }
+        }
+        pending = failed;
+        lastErrors = errors;
+        if (!progress) break;
+    }
+    if (pending.empty()) {
+        ALOGI("%s: %d library JRE dimuat", tag, loaded);
+    } else {
+        for (size_t i = 0; i < pending.size(); ++i) {
+            ALOGE("%s: dlopen %s gagal: %s", tag, pending[i].c_str(),
+                  i < lastErrors.size() ? lastErrors[i].c_str() : "?");
+        }
+    }
+}
+
 // Muat semua .so JRE (lib, lib/server, lib/jli, lib/<arch>/...) untuk jalur
-// cadangan VMLauncher Pojav. Berat tetapi setia pada perilaku Pojav.
+// cadangan VMLauncher Pojav dengan urutan dependensi yang aman.
 static void loadJreNativeLibs(const std::string &jvmHome, const std::string &jvmLib) {
     std::vector<std::string> candidates;
     candidates.push_back(jvmHome + "/lib/jli/libjli.so");
@@ -579,25 +653,19 @@ static void loadJreNativeLibs(const std::string &jvmHome, const std::string &jvm
     for (auto &p : listSoFiles(jvmHome + "/lib")) candidates.push_back(p);
     for (auto &p : listSoFiles(jvmHome + "/lib/server")) candidates.push_back(p);
     for (auto &p : listSoFiles(jvmHome + "/lib/jli")) candidates.push_back(p);
-    // Pojav JRE baru (mis. JRE21): native per-arsitektur di lib/<arch>/,
+    // Pojav JRE baru (mis. JRE8/JRE21): native per-arsitektur di lib/<arch>/,
     // libjli di lib/<arch>/jli, libjvm di lib/<arch>/server.
     for (auto &sub : listSubDirs(jvmHome + "/lib")) {
         for (auto &p : listSoFiles(sub)) candidates.push_back(p);
         for (auto &p : listSoFiles(sub + "/jli")) candidates.push_back(p);
         for (auto &p : listSoFiles(sub + "/server")) candidates.push_back(p);
     }
-    for (auto &p : candidates) {
-        if (!fileExists(p)) continue;
-        void *h = dlopen(p.c_str(), RTLD_LAZY | RTLD_GLOBAL);
-        if (!h) {
-            const char *err = dlerror();
-            ALOGI("dlopen %s -> failed: %s", p.c_str(), err ? err : "?");
-        }
-    }
+    loadJreLibsOrdered(candidates, "JRE");
 }
 
-// Pemuat minimal untuk mesin Axel: hanya library inti JRE (libjli, libjava,
-// libverify) lalu libjvm — tidak memuat libawt/libunpack200/dll yang belum perlu.
+// Pemuat minimal untuk mesin Axel: library inti JRE yang dibutuhkan JVM dan
+// System.loadLibrary dasar (java/nio/net/zip) dalam urutan dependensi ELF;
+// tidak memuat libawt/libunpack/libfontmanager yang belum perlu.
 static void *loadMinimalJreLibs(const std::string &jvmHome, const std::string &jvmLib, std::string &err) {
     auto tryLoad = [](const std::string &path, int flags) -> void * {
         if (!fileExists(path)) return nullptr;
@@ -621,22 +689,29 @@ static void *loadMinimalJreLibs(const std::string &jvmHome, const std::string &j
         dirs.push_back(sub + "/jli");
         dirs.push_back(sub + "/server");
     }
-    const char *coreLibs[] = {"libjli.so", "libjava.so", "libverify.so"};
-    for (auto &nm : coreLibs) {
+    auto findLib = [&](const char *nm) -> std::string {
         for (auto &d : dirs) {
             std::string p = d + "/" + nm;
-            if (fileExists(p)) {
-                tryLoad(p, RTLD_LAZY | RTLD_GLOBAL);
-                break;
-            }
+            if (fileExists(p)) return p;
         }
-    }
+        return "";
+    };
+    // libjli -> libjvm -> libverify -> libjava -> libnet -> libnio -> libzip.
+    std::string jli = findLib("libjli.so");
+    if (!jli.empty()) tryLoad(jli, RTLD_LAZY | RTLD_GLOBAL);
     void *lib = tryLoad(jvmLib, RTLD_NOW | RTLD_GLOBAL);
     if (!lib) lib = tryLoad(jvmLib, RTLD_LAZY | RTLD_GLOBAL);
     if (!lib) {
         const char *e = dlerror();
         err = std::string("dlopen libjvm.so failed: ") + (e ? e : "?");
         return nullptr;
+    }
+    const char *coreLibs[] = {
+        "libverify.so", "libjava.so", "libnet.so", "libnio.so", "libzip.so",
+    };
+    for (auto &nm : coreLibs) {
+        std::string p = findLib(nm);
+        if (!p.empty()) tryLoad(p, RTLD_LAZY | RTLD_GLOBAL);
     }
     return lib;
 }
@@ -730,6 +805,8 @@ static bool prepareLaunch(LaunchJob *job, JNIEnv *artEnv, bool minimalLibs, std:
         if (!fileExists(job->libDir + "/" + glLib)) glLib = "libgl4es_114.so";
         preloadGlobal(job->libDir + "/" + glLib);
     }
+    // libfreetype dari bridge Pojav (soname sama dengan kebutuhan libfontmanager JRE).
+    preloadGlobal(job->libDir + "/libfreetype.so");
 
     if (minimalLibs) {
         setStatus("LOADING_JVM: " + job->jvmHome + " (JRE core, Axel engine)");

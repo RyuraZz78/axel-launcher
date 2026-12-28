@@ -229,6 +229,12 @@ Ini bagian terpenting — jangan lewati sebelum menulis kode launch.
 ## 0.9.28 — Fix import MojangClient di panel Mainkan
 - Menambahkan import `MojangClient` yang hilang di `GameLaunchPanel.kt` (penyebab gagal kompilasi CI 0.9.27). Audit statis internal: import, tanda tangan fungsi, simbol JNI, dan keseimbangan kurung semua diverifikasi.
 
+## 0.9.57 — Fix JRE8 `libnet.so not found` (pemuatan library JRE)
+- Penyebab crash JRE8 saat `System.loadLibrary("nio")`: library JRE dimuat sekali jalan dalam urutan acak, padahal `libnio.so` butuh `libnet.so`, `libnet.so` butuh `libjava.so`/`libjvm.so`, dan `libjava.so` butuh `libverify.so` + `libjvm.so`. Library yang dependensinya belum termuat gagal di-preload dan tidak dicoba lagi.
+- Sekarang library inti dimuat berurutan sesuai dependensi (libjvm dulu, lalu libverify, libjava, libzip, libnet, libnio, dst.) dan library yang gagal dicoba ulang di putaran berikutnya; kegagalan dicatat di logcat tag `AxelBridge`.
+- Mesin Axel (`loadMinimalJreLibs`) juga memuat libnet/libnio/libzip setelah libjava; libfreetype dari bridge di-preload sebelum library JRE.
+- Catatan jujur: belum dikompilasi/diuji di perangkat sampai CI hijau.
+
 ## 0.9.56 — Ikon aplikasi baru (logo AX)
 - Ikon launcher diganti dengan logo "AX" merah di kotak gelap: PNG mipmap untuk semua densitas (48–192 px), ikon bulat, dan adaptive icon Android 8+ (background merah #F44336 + foreground logo) di `mipmap-anydpi-v26`.
 - Vektor lama `drawable/ic_launcher.xml` dihapus; manifest memakai `@mipmap/ic_launcher` dan `@mipmap/ic_launcher_round`.

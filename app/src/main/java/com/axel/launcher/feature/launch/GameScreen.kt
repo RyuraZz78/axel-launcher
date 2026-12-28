@@ -123,6 +123,9 @@ private fun GameScreenBody(
     var statusText by remember { mutableStateOf("Memulai bridge native…") }
     var surfaceRef by remember { mutableStateOf<android.view.Surface?>(null) }
     var started by remember { mutableStateOf(false) }
+    var showExitConfirm by remember { mutableStateOf(false) }
+    val winW = env["AXEL_WINDOW_WIDTH"]?.toIntOrNull()?.coerceIn(320, 3840) ?: 1280
+    val winH = env["AXEL_WINDOW_HEIGHT"]?.toIntOrNull()?.coerceIn(240, 2160) ?: 720
 
     DisposableEffect(surfaceRef) {
         val surf = surfaceRef
@@ -148,6 +151,13 @@ private fun GameScreenBody(
     val failed = statusText.startsWith("BELUM_TERSEDIA") || statusText.startsWith("GAGAL") ||
         statusText.startsWith("Gagal")
     val finished = statusText.startsWith("SELESAI")
+    // Setelah bridge mulai bekerja, JVM hanya bisa dijalankan sekali per proses.
+    // Keluar dari GameScreen saat JVM berjalan menghancurkan Surface yang masih
+    // dipakai native (aplikasi ikut tertutup tanpa penjelasan), jadi tombol
+    // Keluar meminta konfirmasi tutup paksa.
+    val running = started && !failed && !finished &&
+        !statusText.startsWith("BELUM_TERSEDIA") && !statusText.startsWith("SEDANG_BERJALAN")
+    val requestExit: () -> Unit = { if (running) showExitConfirm = true else onExit() }
 
     Box(modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(
@@ -155,6 +165,9 @@ private fun GameScreenBody(
                 SurfaceView(ctx).apply {
                     holder.addCallback(object : SurfaceHolder.Callback {
                         override fun surfaceCreated(holder: SurfaceHolder) {
+                            // Ukuran buffer permukaan mengikuti resolusi Setting
+                            // (Pojav: refreshSize -> setFixedSize sebelum JVM mulai).
+                            runCatching { holder.setFixedSize(winW, winH) }
                             surfaceRef = holder.surface
                         }
                         override fun surfaceChanged(holder: SurfaceHolder, format: Int, w: Int, h: Int) {
@@ -318,7 +331,7 @@ private fun GameScreenBody(
                 ) {
                     Text(statusText, color = Color.White, style = MaterialTheme.typography.labelSmall)
                     Spacer(Modifier.width(8.dp))
-                    TextButton(onClick = onExit) { Text("Keluar", color = Color.White) }
+                    TextButton(onClick = requestExit) { Text("Keluar", color = Color.White) }
                 }
                 warnings.forEach { w ->
                     Text(
@@ -332,6 +345,29 @@ private fun GameScreenBody(
                     )
                 }
             }
+        }
+        if (showExitConfirm) {
+            AlertDialog(
+                onDismissRequest = { showExitConfirm = false },
+                title = { Text("Tutup paksa aplikasi?") },
+                text = {
+                    Text(
+                        "JVM Minecraft masih berjalan dan hanya bisa dijalankan sekali per proses. " +
+                            "Keluar sekarang menghentikan proses aplikasi; progres game yang belum " +
+                            "tersimpan bisa hilang. Tutup game lewat menu Jeda → Simpan & Keluar " +
+                            "bila memungkinkan, atau matikan proses dari pengaturan Android."
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showExitConfirm = false
+                        android.os.Process.killProcess(android.os.Process.myPid())
+                    }) { Text("Tutup Paksa") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showExitConfirm = false }) { Text("Batal") }
+                },
+            )
         }
     }
 }

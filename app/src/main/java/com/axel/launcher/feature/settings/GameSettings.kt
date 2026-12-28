@@ -108,4 +108,39 @@ object GameSettings {
             }
         }
     }
+
+    /**
+     * Tulis pengaturan jendela game ke options.txt instance (kunci yang dibaca
+     * Minecraft: fullscreen:off, overrideWidth, overrideHeight) agar jendela
+     * awal mengikuti resolusi Setting, bukan layar penuh. Key lain tidak diubah.
+     */
+    fun applyWindowOptions(gameDir: File, width: Int, height: Int) {
+        runCatching {
+            val options = File(gameDir, "options.txt")
+            val lines = if (options.exists()) options.readLines() else emptyList()
+            val wanted = linkedMapOf(
+                "fullscreen" to "off",
+                "overrideWidth" to width.coerceIn(320, 3840).toString(),
+                "overrideHeight" to height.coerceIn(240, 2160).toString(),
+            )
+            val seen = mutableSetOf<String>()
+            val out = mutableListOf<String>()
+            for (line in lines) {
+                val key = line.substringBefore(":", "").takeIf { it.isNotEmpty() }
+                if (key != null && wanted.containsKey(key)) {
+                    if (seen.add(key)) out.add("$key:${wanted[key]}")
+                } else {
+                    out.add(line)
+                }
+            }
+            for ((k, v) in wanted) if (k !in seen) out.add("$k:$v")
+            gameDir.mkdirs()
+            val tmp = File(gameDir, "options.txt.tmp")
+            tmp.writeText(out.joinToString("\n") + "\n")
+            if (!tmp.renameTo(options)) {
+                tmp.copyTo(options, overwrite = true)
+                tmp.delete()
+            }
+        }
+    }
 }

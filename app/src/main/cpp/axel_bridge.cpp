@@ -170,6 +170,14 @@ struct PojavLib {
     void (*setupBridgeWindow)(JNIEnv *, jclass, jobject) = nullptr;
     void (*releaseBridgeWindow)(JNIEnv *, jclass) = nullptr;
     void (*setLdLibraryPath)(JNIEnv *, jclass, jstring) = nullptr;
+    // Exit trap Pojav: nominal_exit (dipanggil launchJVM saat SIGABRT/exit)
+    // memakai exitTrap_jvm/ExitActivity yang diisi setupExitMethod.
+    void (*setupExitMethod)(JNIEnv *, jclass, jobject) = nullptr;
+    bool exitTrapReady = false;
+    // Exit hook Pojav (libbytehook.so + libexithook.so -> initializeHooks).
+    void *exitHookHandle = nullptr;
+    void (*initializeHooks)(JNIEnv *, jclass) = nullptr;
+    bool hooksInstalled = false;
     bool vmStarted = false;
 };
 
@@ -212,6 +220,21 @@ struct JvmLogPipe {
 
 // Satu thread membaca pipa stdout/stderr JVM: diteruskan ke logcat (tag AxelJvm)
 // dan ditulis ke <gameDir>/logs/axel-jvm.log.
+// Muat satu library native dengan path penuh secara GLOBAL (seperti
+// JREUtils.dlopen milik Pojav). Dipakai untuk preload renderer/OpenAL/hook
+// sebelum JVM dibuat; gagal tidak menghentikan peluncuran (dicatat di logcat).
+static void preloadGlobal(const std::string &path) {
+    if (!fileExists(path)) {
+        ALOGI("preload dilewati (tidak ada): %s", path.c_str());
+        return;
+    }
+    void *h = dlopen(path.c_str(), RTLD_LAZY | RTLD_GLOBAL);
+    if (!h) {
+        const char *e = dlerror();
+        ALOGE("preload %s gagal: %s", path.c_str(), e ? e : "?");
+    }
+}
+
 static void *jvmLogThread(void *arg) {
     JvmLogPipe *p = (JvmLogPipe *) arg;
     char buf[2048];
@@ -313,6 +336,42 @@ static std::string ensurePojavRegistered(JNIEnv *env, const std::string &libDir)
         dlsym(h, "Java_net_kdt_pojavlaunch_utils_JREUtils_releaseBridgeWindow");
     g_pojav.setLdLibraryPath = (void (*)(JNIEnv *, jclass, jstring))
         dlsym(h, "Java_net_kdt_pojavlaunch_utils_JREUtils_setLdLibraryPath");
+    g_pojav.setupExitMethod = (void (*)(JNIEnv *, jclass, jobject))
+        dlsym(h, "Java_net_kdt_pojavlaunch_utils_JREUtils_setupExitMethod");
+
+    // Exit trap Pojav WAJIB dipasang sebelum JVM: launchJVM memasang handler
+    // SIGABRT yang memanggil nominal_exit(), dan nominal_exit me-dereference
+    // exitTrap_jvm tanpa cek NULL. Tanpa setupExitMethod, setiap abort/exit
+    // JVM berubah menjadi SIGSEGV (aplikasi force close). Dipanggil di thread
+    // Java pemanggil ini agar FindClass("net/kdt/pojavlaunch/ExitActivity")
+    // memakai class loader aplikasi Axel.
+    if (g_pojav.setupExitMethod && !g_pojav.exitTrapReady) {
+        jclass exitCls = env->FindClass("net/kdt/pojavlaunch/ExitActivity");
+        if (exitCls) {
+            jmethodID getCtx = env->GetStaticMethodID(exitCls, "getAppContext", "()Landroid/content/Context;");
+            if (env->ExceptionCheck()) { env->ExceptionDescribe(); env->ExceptionClear(); getCtx = nullptr; }
+            jobject ctx = getCtx ? env->CallStaticObjectMethod(exitCls, getCtx) : nullptr;
+            if (env->ExceptionCheck()) { env->ExceptionDescribe(); env->ExceptionClear(); ctx = nullptr; }
+            if (ctx) {
+                g_pojav.setupExitMethod(env, nullptr, ctx);
+                if (env->ExceptionCheck()) {
+                    env->ExceptionDescribe();
+                    env->ExceptionClear();
+                    ALOGE("setupExitMethod melempar exception — exit trap Pojav belum terpasang");
+                } else {
+                    g_pojav.exitTrapReady = true;
+                    ALOGI("Exit trap Pojav terpasang (setupExitMethod)");
+                }
+                env->DeleteLocalRef(ctx);
+            } else {
+                ALOGE("ExitActivity.getAppContext() null — exit trap Pojav belum terpasang");
+            }
+            env->DeleteLocalRef(exitCls);
+        } else {
+            env->ExceptionClear();
+            ALOGE("kelas net.kdt.pojavlaunch.ExitActivity tidak ditemukan — exit trap Pojav belum terpasang");
+        }
+    }
 
     // Pointer input (critical_* adalah fungsi global non-static di input_bridge_v3.c).
     g_input.handle = h;
@@ -329,6 +388,55 @@ static std::string ensurePojavRegistered(JNIEnv *env, const std::string &libDir)
           (int) ver, g_input.sendKey ? "ada" : "tidak ada");
     g_pojav.error.clear();
     return "";
+}
+
+// Pasang exit hook Pojav (sama seperti JREUtils.initializeHooks):
+// libexithook.so menangkap exit() lewat bytehook dan memanggil nominal_exit,
+// yang meneruskan kode keluar ke ExitActivity.showExitMessage (stub Axel)
+// lalu System.exit(0) — bukan crash. libexithook.so NEEDED libbytehook.so +
+// libpojavexec.so, jadi bytehook dimuat dulu dengan path penuh (soname-nya
+// sama dengan nama NEEDED sehingga bionic memakai library yang sudah termuat).
+static void installExitHooks(JNIEnv *artEnv, const std::string &libDir) {
+    if (g_pojav.hooksInstalled || !artEnv) return;
+    std::string bytehook = libDir + "/libbytehook.so";
+    if (fileExists(bytehook)) {
+        void *bh = dlopen(bytehook.c_str(), RTLD_NOW | RTLD_GLOBAL);
+        if (!bh) {
+            const char *e = dlerror();
+            ALOGE("dlopen libbytehook.so gagal: %s", e ? e : "?");
+        }
+    } else {
+        ALOGI("libbytehook.so tidak ada di %s — exit hook dilewati", libDir.c_str());
+        return;
+    }
+    std::string exithook = libDir + "/libexithook.so";
+    if (!fileExists(exithook)) {
+        ALOGI("libexithook.so tidak ada di %s — exit hook dilewati", libDir.c_str());
+        return;
+    }
+    void *eh = dlopen(exithook.c_str(), RTLD_NOW | RTLD_GLOBAL);
+    if (!eh) {
+        const char *e = dlerror();
+        ALOGE("dlopen libexithook.so gagal: %s", e ? e : "?");
+        return;
+    }
+    auto initHooks = (void (*)(JNIEnv *, jclass))
+        dlsym(eh, "Java_net_kdt_pojavlaunch_utils_JREUtils_initializeHooks");
+    if (!initHooks) {
+        ALOGE("simbol initializeHooks tidak ada di libexithook.so");
+        return;
+    }
+    initHooks(artEnv, nullptr);
+    if (artEnv->ExceptionCheck()) {
+        artEnv->ExceptionDescribe();
+        artEnv->ExceptionClear();
+        ALOGE("initializeHooks melempar exception — exit hook tidak aktif");
+        return;
+    }
+    g_pojav.exitHookHandle = eh;
+    g_pojav.initializeHooks = initHooks;
+    g_pojav.hooksInstalled = true;
+    ALOGI("Exit hook Pojav terpasang (bytehook + exithook)");
 }
 
 // ── Input dari overlay sentuh ────────────────────────────────────────────────
@@ -574,6 +682,16 @@ static bool prepareLaunch(LaunchJob *job, JNIEnv *artEnv, bool minimalLibs, std:
         }
     }
 
+    // Preload library renderer GLOBAL sebelum JVM (seperti JREUtils.loadGraphicsLibrary
+    // milik Pojav): LWJGL/GLFW memuat simbol GL4ES/OSMesa dari library ini.
+    {
+        std::string renderer = getEnvString("POJAV_RENDERER");
+        std::string glLib = (renderer == "vulkan" || renderer == "vulkan_zink")
+            ? "libOSMesa.so" : "libgl4es_114.so";
+        if (!fileExists(job->libDir + "/" + glLib)) glLib = "libgl4es_114.so";
+        preloadGlobal(job->libDir + "/" + glLib);
+    }
+
     if (minimalLibs) {
         setStatus("MEMUAT_JVM: " + job->jvmHome + " (inti JRE, mesin Axel)");
         std::string lerr;
@@ -582,8 +700,20 @@ static bool prepareLaunch(LaunchJob *job, JNIEnv *artEnv, bool minimalLibs, std:
             return false;
         }
     } else {
-        setStatus("MEMUAT_JVM: " + job->jvmHome + " (libjli + libjvm)");
+        setStatus("MEMUAT_JVM: " + job->jvmHome + " (libjli + libjvm, jalur Pojav)");
         loadJreNativeLibs(job->jvmHome, job->jvmLib);
+        // Urutan initJavaRuntime Pojav: libopenal.so setelah library JRE.
+        preloadGlobal(job->libDir + "/libopenal.so");
+        // Exit hook Pojav: tangkap exit()/SIGABRT -> nominal_exit -> ExitActivity,
+        // bukan process crash tanpa penjelasan.
+        installExitHooks(artEnv, job->libDir);
+    }
+
+    // Ukuran jendela awal ke pojav_environ (aman sebelum JVM; Pojav memanggil
+    // CallbackBridge.sendScreenSize di refreshSize sebelum launchJavaVM).
+    if (g_input.sendScreenSize) {
+        g_input.sendScreenSize(g_input.winW, g_input.winH);
+        g_input.screenSizeSent = true;
     }
 
     // Surface Android -> pojav_environ->pojavWindow (dipakai pojavInit GLFW).
@@ -1026,8 +1156,18 @@ static void *gameThread(void *arg) {
     for (auto &e : job->envVec) {
         if (e == "AXEL_ENGINE=pojav") forcePojav = true;
     }
-    if (forcePojav && g_pojav.launchJvm) runPojavLaunch(job);
-    else runAxelLaunch(job);
+    if (forcePojav) {
+        if (g_pojav.launchJvm) {
+            runPojavLaunch(job);
+        } else {
+            // Bridge Pojav tidak tersedia (mis. libpojavexec.so belum dipasang):
+            // jangan diam-diam pindah tanpa catatan; jatuh ke mesin Axel + status jujur.
+            setStatus("CADANGAN: bridge Pojav tidak tersedia, memakai mesin Axel");
+            runAxelLaunch(job);
+        }
+    } else {
+        runAxelLaunch(job);
+    }
     delete job;
     return nullptr;
 }
@@ -1085,8 +1225,10 @@ static std::string startGame(const std::string &runtimeRoot,
         return getStatus();
     }
 
+    bool usePojavEngine = (envValue(envVec, "AXEL_ENGINE") == "pojav") && hasPojavExec && g_pojav.launchJvm;
     setStatus("MENYIAPKAN: libjvm=" + jvmLib +
-              (hasPojavExec ? " (mesin Axel + bridge Pojav)" : " (mesin Axel tanpa bridge)"));
+              (usePojavEngine ? " (jalur Pojav/VMLauncher + bridge)"
+               : hasPojavExec ? " (mesin Axel + bridge Pojav)" : " (mesin Axel tanpa bridge)"));
 
     LaunchJob *job = new LaunchJob();
     job->runtimeRoot = runtimeRoot;

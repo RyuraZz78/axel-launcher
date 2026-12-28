@@ -229,6 +229,12 @@ Ini bagian terpenting — jangan lewati sebelum menulis kode launch.
 ## 0.9.28 — Fix import MojangClient di panel Mainkan
 - Menambahkan import `MojangClient` yang hilang di `GameLaunchPanel.kt` (penyebab gagal kompilasi CI 0.9.27). Audit statis internal: import, tanda tangan fungsi, simbol JNI, dan keseimbangan kurung semua diverifikasi.
 
+## 0.9.41 — Perbaikan game force close (keluar sendiri)
+- **Penyebab utama**: library peluncur Pojav memanggil prosedur keluar (`nominal_exit`) saat JVM berhenti/abort, tetapi data yang dibutuhkannya (`setupExitMethod` + kelas `ExitActivity`) belum pernah dipasang oleh Axel, sehingga aplikasi langsung tertutup tanpa pesan.
+- **Perbaikan**: kelas stub `net.kdt.pojavlaunch.ExitActivity` (mencatat kode keluar ke logcat `AxelExit` + `filesDir/logs/axel-exit.txt`), exit trap + exit hook Pojav (`libbytehook.so`/`libexithook.so`) dipasang sebelum JVM, renderer GL/OpenAL di-preload seperti Pojav, ukuran jendela awal dikirim ke bridge, argumen & environment peluncuran dilengkapi (locale, timezone, path Minecraft/akun, `resolv.conf`, env Mesa/zink, PATH), `client.jar` diletakkan di belakang library seperti Pojav, `archLib` mengikuti JVM yang dipakai, dan `options.txt` kini ditulis `fullscreen:off` + `overrideWidth/overrideHeight` sesuai Setting.
+- **Layar game**: permukaan disetel ke resolusi Setting (`setFixedSize`); tombol **Keluar** saat JVM masih berjalan kini meminta konfirmasi **Tutup Paksa** (karena JVM hanya bisa dijalankan sekali per proses) alih-alih menutup surface yang masih dipakai game.
+- Catatan jujur: perubahan baru lolos cek statis, belum dikompilasi/diuji di perangkat. Bila masih tertutup, kirim logcat tag `AxelBridge`, `AxelJvm`, `AxelExit`, `AndroidRuntime` atau file `logs/axel-jvm.log`.
+
 ## 0.9.40 — Pencarian lagu di dalam game
 - Panel `♪` di layar game kini punya **kotak pencarian lagu/artis** + tombol **Cari**; hasil YouTube Music tampil di daftar pendek dan bisa langsung diputar (▶) atau ditambahkan ke playlist (＋).
 - Catatan jujur: belum dikompilasi/diuji di perangkat.

@@ -11,7 +11,7 @@ versi, atau keputusan teknis penting.**
   Kotlin + Jetpack Compose. Gaya PojavLauncher, tanpa root, semua perubahan bisa
   dibalik (tidak mengubah file sistem).
 - **Target pengguna**: HP Android 10+ (minSdk 26, targetSdk 28, compileSdk 35).
-- **Versi saat ini**: `0.9.40` (versionCode 51) — lihat `app/build.gradle.kts`.
+- **Versi saat ini**: `0.9.41` (versionCode 52) — lihat `app/build.gradle.kts`.
 - **Penyimpanan**: file Minecraft + instance disimpan di `Android/data`
   (`getExternalFilesDir(null)`), fallback `filesDir`; runtime JRE/.so tetap di
   `filesDir/runtime` (alasan dlopen). Migrasi sekali jalan dari `filesDir` lama
@@ -162,7 +162,7 @@ Lokasi data runtime: `filesDir/runtime/` (`jre17/`, `lwjgl-bridge/`,
      setLdLibraryPath`, `critical_send_*` → simpan `winW/winH` dari `AXEL_WINDOW_*`.
      Kelas `org.lwjgl.glfw.CallbackBridge` (di Java app) wajib ada dan tidak boleh
      di-obfuscate. `FindClass` harus berjalan di thread Java pemanggil.
-   - **MESIN AXEL (utama)** `runAxelLaunch`: thread game attach ART, `applyEnv`
+   - **MESIN AXEL (opt-in `AXEL_ENGINE=axel`)** `runAxelLaunch`: thread game attach ART, `applyEnv`
      (semua env non-`AXEL_`), `LD_LIBRARY_PATH` = folder libjvm + `<jre>/lib` +
      lwjgl-bridge + env Kotlin, `setLdLibraryPath`, lalu `loadMinimalJreLibs`
      (hanya libjli/libjava/libverify + libjvm; BUKAN semua .so),
@@ -175,16 +175,34 @@ Lokasi data runtime: `filesDir/runtime/` (`jre17/`, `lwjgl-bridge/`,
      diagnostik classpath) + `main(String[])` lewat JNI (`invokeMain`).
      Tanpa lapisan VMLauncher/JLI_Launch. Sukses → `SELESAI: ... (mesin Axel)`.
      Gagal membuat JVM → fallback otomatis ke VMLauncher Pojav (di bawah).
-   - **JALUR CADANGAN POJAV** `runPojavLaunch`/`launchViaPojav` (dipakai bila
-     `JNI_CreateJavaVM` gagal atau `AXEL_ENGINE=pojav`): muat semua .so JRE
-     (`loadJreNativeLibs`), argv `["java", jvmArgs..., "-cp", classpath,
-     mainClass, gameArgs...]` → `VMLauncher.launchJVM` (`JLI_Launch`).
-     `rc != 0` → `GAGAL: JVM Minecraft berhenti dengan kode N`.
+   - **JALUR UTAMA POJAV** `runPojavLaunch`/`launchViaPojav` (default
+     `AXEL_ENGINE=pojav`; juga cadangan otomatis bila `JNI_CreateJavaVM` gagal):
+     thread game attach ART, `applyEnv`, `LD_LIBRARY_PATH` + `setLdLibraryPath`,
+     preload GLOBAL renderer (`libgl4es_114.so`; `vulkan` → `libOSMesa.so`),
+     muat semua .so JRE (`loadJreNativeLibs`), preload `libopenal.so`, pasang
+     exit hook (`libbytehook.so` + `libexithook.so` → `JREUtils_initializeHooks`),
+     kirim ukuran jendela awal (`critical_send_screen_size(winW, winH)`),
+     `setupBridgeWindow(surface)`, `chdir(gameDir)`, argv `["java", jvmArgs...,
+     "-cp", classpath, mainClass, gameArgs...]` → `VMLauncher.launchJVM`
+     (`JLI_Launch`). `rc != 0` → `GAGAL: JVM Minecraft berhenti dengan kode N`.
      Stdout/stderr JVM dialihkan sekali ke logcat `AxelJvm` + file
      `logs/axel-jvm.log` (`redirectJvmOutput`, thread `jvmLogThread`).
      Setelah JVM berhenti: `releaseBridgeWindow` + GlobalRef surface dilepas.
    - JANGAN hapus jalur cadangan VMLauncher: itu jaring pengaman bila
      `JNI_CreateJavaVM` bermasalah di perangkat tertentu.
+   - **Exit trap + exit hook Pojav (WAJIB, v0.9.41)**: `ensurePojavRegistered`
+     mencari `JREUtils_setupExitMethod` lalu memanggilnya dengan
+     `net.kdt.pojavlaunch.ExitActivity.getAppContext()` (stub
+     `app/src/main/java/net/kdt/pojavlaunch/ExitActivity.java`, di-init di
+     `AxelApplication.onCreate`, dijaga ProGuard). Tanpa ini `nominal_exit`
+     (dipanggil `launchJVM` saat SIGABRT/exit) me-dereference `exitTrap_jvm`
+     NULL → SIGSEGV/force close. `installExitHooks` memuat `libbytehook.so`
+     lalu `libexithook.so` (RTLD_GLOBAL) dan memanggil
+     `Java_net_kdt_pojavlaunch_utils_JREUtils_initializeHooks`. Saat JVM
+     berhenti dengan kode != 0, `ExitActivity.showExitMessage(Context,IZ)V`
+     mencatat ke logcat `AxelExit` + `<filesDir>/logs/axel-exit.txt` lalu
+     proses ditutup lewat `System.exit(0)` (perilaku Pojav: game selesai =
+     aplikasi ikut tertutup; tidak kembali ke launcher).
    - input `nativeSendInput(eventType, a, b, c)`: 1=KEY_DOWN, 2=KEY_UP (keycode
      GLFW, a; `sendChar` untuk 32..126 saat down), 3=TOUCH_MOVE (a,b 0..1 →
      piksel jendela), 4=TOUCH_DOWN (kursor + mouse kiri tekan), 5=TOUCH_UP,
@@ -195,9 +213,9 @@ Lokasi data runtime: `filesDir/runtime/` (`jre17/`, `lwjgl-bridge/`,
      "SEDANG_BERJALAN:".
    - **JVM hanya bisa dijalankan sekali per proses**: percobaan kedua mengembalikan
      GAGAL "sudah pernah dijalankan… force stop". Ini disengaja.
-   - **JANGAN memanggil `JREUtils.initializeHooks`/`setupExitMethod`** dari Axel:
-     hook exit Pojav memanggil `nominal_exit` yang butuh state yang tidak kita isi
-     (bisa SIGSEGV). Hook exit memang dilewati.
+   - **JANGAN hapus pemanggilan `setupExitMethod`/`initializeHooks`** dan kelas
+     stub `net.kdt.pojavlaunch.ExitActivity`: keduanya syarat agar exit/abort JVM
+     ditangani `nominal_exit` dengan aman, bukan SIGSEGV.
    - Saat JRE memuat `libpojavexec.so` lewat `System.loadLibrary("pojavexec")`,
      `JNI_OnLoad` dipanggil lagi dengan vm JRE (cabang yang mengisi `runtimeJavaVMPtr`);
      ini normal dan diandalkan GLFW Pojav.
@@ -368,6 +386,8 @@ Lokasi data runtime: `filesDir/runtime/` (`jre17/`, `lwjgl-bridge/`,
 - 0.9.21/32: bundel JRE17 juga — assets/pojav-runtime/jre17/ (universal.tar.xz + bin-arm64.tar.xz dari components/jre-new Pojav, Java 17.0.14). installBundledRuntime kini mengekstrak JRE17 ke runtime/jre17 DAN JRE21 ke runtime/jre21 (marker .bundled-pojav-v2), plus helper isJre17Installed; RuntimeManager memilih JRE17 untuk MC yang butuh ≤17 dan JRE21 untuk ≥21. Cek kurung stripper: seimbang.
 
 - 0.9.22/33: fix compile CI 0.9.21 — jre17Dir (tidak ada) diganti jreDir pada ekstraksi JRE17 bawaan.
+
+- 0.9.41/52: perbaikan game force close (keluar sendiri) — akar masalah: biner Pojav `libpojavexec.so` memanggil `nominal_exit` (dipicu SIGABRT/exit JVM/game) yang me-dereference `exitTrap_jvm` NULL bila `setupExitMethod` tidak pernah dipanggil → SIGSEGV/force close. Perbaikan: (1) kelas stub `net/kdt/pojavlaunch/ExitActivity.java` (getAppContext + showExitMessage(Context,IZ)V mencatat ke logcat `AxelExit` + `filesDir/logs/axel-exit.txt`), di-init di `AxelApplication`, keep rule ProGuard `net.kdt.pojavlaunch.**`; (2) `axel_bridge.cpp`: `ensurePojavRegistered` memanggil `JREUtils_setupExitMethod`, `installExitHooks` memuat `libbytehook.so` + `libexithook.so` lalu `initializeHooks`, preload GLOBAL renderer (`libgl4es_114.so`/`libOSMesa.so`) sebelum JVM, preload `libopenal.so`, `critical_send_screen_size` sebelum `setupBridgeWindow`, status engine jujur + fallback ke mesin Axel bila bridge Pojav tidak ada; (3) `RuntimeManager.buildLaunchSpec`: `archLib` mengikuti JVM terpilih, `-Dorg.lwjgl.opengl.libname` ikut renderer, `client.jar` di belakang library Mojang (urutan Pojav), `listOfNotNull` untuk path, args `-Duser.language`/`-Duser.timezone`/`-Dpojav.path.minecraft`/`-Dpojav.path.private.account`/`-Dext.net.resolvPath` (+ tulis `runtime/resolv.conf` 8.8.8.8/8.8.4.4), env `MESA_GLSL_CACHE_DIR`/`force_glsl_extensions_warn`/`allow_higher_compat_version`/`allow_glsl_extension_directive_midshader`/`MESA_LOADER_DRIVER_OVERRIDE=zink`/`VTEST_SOCKET_NAME`/`PATH` (+ `POJAV_EMUI_ITERATOR_MITIGATE=1` di Huawei/Honor); (4) `GameSettings.applyWindowOptions` menulis `fullscreen:off/overrideWidth/overrideHeight` ke options.txt (dipanggil `GameLaunchPanel`), `GameScreen` memanggil `holder.setFixedSize(winW, winH)` saat surface dibuat; (5) tombol `Keluar` di `GameScreen` saat JVM berjalan kini membuka dialog konfirmasi `Tutup paksa aplikasi?` (Proses.killProcess) alih-alih menghancurkan Surface yang masih dipakai native. Cek statis kurung/string seimbang, simbol native diverifikasi ada di .so bundel; BELUM dikompilasi/diuji di perangkat.
 
 - 0.9.40/51: pencarian lagu DI DALAM game — panel `InGameMusicControls` di `GameScreen.kt` kini punya kolom `Cari lagu/artis…` + tombol `Cari` (`controller.search`), indikator `Mencari di YouTube Music…`, daftar hasil `LazyColumn` (tinggi maks 150dp, panel bisa di-scroll, tinggi kartu maks 330dp) dengan tombol ▶ putar (`controller.playTrack`) dan ＋ tambah ke playlist (`controller.addToPlaylist`, ✓ bila sudah ada), serta tombol `Tutup` hasil (`controller.clearSearch`). Warna teks/field dibuat terang agar terbaca di kartu gelap. Cek statis kurung/string; BELUM dikompilasi/diuji di perangkat.
 

@@ -11,6 +11,9 @@
 # dan RegisterNatives milik libpojavexec.so).
 -keep class com.axel.launcher.feature.launch.nativebridge.NativeBridge { *; }
 -keep class org.lwjgl.glfw.CallbackBridge { *; }
+# Kelas stub Pojav yang dicari native (FindClass + GetStaticMethodID):
+# ExitActivity.getAppContext()/showExitMessage(Context,IZ)V dipakai setupExitMethod.
+-keep class net.kdt.pojavlaunch.** { *; }
 
 # NewPipeExtractor + dependensi runtime (Rhino JS, nanojson, jsoup) — dipanggil
 # lewat refleksi/dinamis oleh extractor YouTube; jangan di-obfuscate di release.

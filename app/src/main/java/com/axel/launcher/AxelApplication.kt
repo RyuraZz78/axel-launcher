@@ -72,6 +72,9 @@ class AxelApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Context untuk kelas stub Pojav (ExitActivity.showExitMessage dipanggil
+        // libpojavexec.so saat JVM berhenti dengan kode != 0).
+        net.kdt.pojavlaunch.ExitActivity.init(applicationContext)
         val root = filesDir
         deviceMemory = MemoryGuard.inspect(this)
         val screenWidthPx = resources.displayMetrics.widthPixels

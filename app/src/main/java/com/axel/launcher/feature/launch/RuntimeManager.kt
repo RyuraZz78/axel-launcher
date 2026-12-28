@@ -232,10 +232,12 @@ class RuntimeManager(
                 .sortedWith(compareBy({ if (it.name == "lwjgl-glfw-classes.jar") 0 else 1 }, { it.absolutePath }))
                 .forEach { cp += it.absolutePath }
         }
-        // 2) client.jar resmi Minecraft — hanya bila berisi kelas utama dari
-        //    version.json (classpath tanpa kelas utama = game gagal dimulai).
+        // 2) client.jar resmi Minecraft divalidasi dulu, tetapi baru dimasukkan
+        //    ke classpath SETELAH library Mojang (Pojav: isClientFirst=false —
+        //    client.jar di belakang classpath, LWJGL/GLFW tetap paling depan).
+        var clientJarOk = false
         if (clientJar.exists() && clientJar.length() > 0) {
-            if (jarContainsClass(clientJar, mainClass)) cp += clientJar.absolutePath
+            if (jarContainsClass(clientJar, mainClass)) clientJarOk = true
             else warnings += "client.jar untuk $versionId tidak berisi kelas utama $mainClass — unduh ulang file Minecraft."
         } else warnings += "client.jar tidak ditemukan untuk $versionId."
 
@@ -262,6 +264,9 @@ class RuntimeManager(
             libsRoot.walkTopDown().filter { it.isFile && it.extension.equals("jar", true) }
                 .forEach { cp += it.absolutePath }
         }
+
+        // client.jar di belakang library Mojang (urutan Pojav), sebelum loader & mod.
+        if (clientJarOk) cp += clientJar.absolutePath
 
         // 4) Profil loader instance ini (Fabric/Quilt/Forge/NeoForge): classpath
         //    loader dari cache bersama + installer jar Forge/NeoForge, mainClass
@@ -344,16 +349,28 @@ class RuntimeManager(
         val w = windowWidth.coerceAtLeast(320)
         val h = windowHeight.coerceAtLeast(240)
         val tmpDir = File(gameDir, "tmp").apply { mkdirs() }
+        // resolv.conf seperti aset Pojav (DNS JVM Android tidak dapat membaca
+        // /etc/resolv.conf; -Dext.net.resolvPath menunjuk salinan ini).
+        val resolvConf = File(runtimeRoot, "resolv.conf")
+        if (!resolvConf.exists()) {
+            runCatching {
+                runtimeRoot.mkdirs()
+                resolvConf.writeText("nameserver 8.8.8.8\nnameserver 8.8.4.4\n")
+            }
+        }
 
         // Library sistem Android untuk LD_LIBRARY_PATH (64-bit: lib64, 32-bit: lib).
         val sysLib = if (Build.SUPPORTED_64_BIT_ABIS.isNotEmpty()) "lib64" else "lib"
         // Sama dengan JREUtils.relocateLibPath + initJavaRuntime milik Pojav:
         // lib/jli dan lib JRE, library sistem, lalu folder native Pojav (lwjgl-bridge).
-        val archLib = (jre21Lib ?: jre17Lib)?.let { File(it).parentFile?.absolutePath }
+        // Folder lib arsitektur mengikuti JVM yang benar-benar dipilih
+        // (sebelumnya selalu jre21 lebih dulu meski jre17 yang dipakai).
+        val chosenJvmLib = findJvmIn(jvmHome)
+        val archLib = chosenJvmLib?.let { File(it).parentFile?.absolutePath }
         val hostArch = when (android.os.Build.SUPPORTED_ABIS.firstOrNull()) {
             "arm64-v8a" -> "aarch64"; "armeabi-v7a", "armeabi" -> "arm"; "x86_64" -> "amd64"; else -> "ia32"
         }
-        val ldLibraryPath = listOf(
+        val ldLibraryPath = listOfNotNull(
             "${jvmHome.absolutePath}/lib/jli",
             "${jvmHome.absolutePath}/lib",
             "${jvmHome.absolutePath}/lib/server",
@@ -368,7 +385,7 @@ class RuntimeManager(
 ).joinToString(":")
 
         // -Djava.library.path: folder native Pojav + lib JRE + folder game.
-        val libPath = listOf(
+        val libPath = listOfNotNull(
             lwjglDir.absolutePath,
             File(jvmHome, "lib").absolutePath,
             File(jvmHome, "lib/server").absolutePath,
@@ -385,6 +402,7 @@ class RuntimeManager(
             "-Djava.library.path=", "-Duser.home=", "-Djava.io.tmpdir=", "-Duser.dir=", "-Djava.home=",
             "-Dos.name=", "-Dos.version=", "-Dorg.lwjgl.opengl.libname=", "-Dorg.lwjgl.freetype.libname=",
             "-Dorg.lwjgl.librarypath=", "-Dorg.lwjgl.vulkan.libname=", "-Djna.", "-Dglfwstub.",
+            "-Duser.language=", "-Duser.timezone=", "-Dext.net.resolvPath=",
             "-Dpojav.", "-Dnet.minecraft.clientmodname=", "-Dlog4j2.formatMsgNoLookups=",
             "-Dfml.earlyprogresswindow=", "-Dloader.disable_forked_guis=",
             "-Djdk.lang.Process.launchMechanism=", "-XX:ActiveProcessorCount=",
@@ -396,6 +414,7 @@ class RuntimeManager(
         // Opsi wajib peluncuran Pojav (lihat JREUtils.getJavaArgs / launchJavaVM):
         // java.home, lokasi native JNA/freetype/gl4es, ukuran jendela GLFW stub,
         // os.name Linux + os.version Android, dan pengaman Log4j.
+        val glLibName = if (rendererId == "vulkan") "libOSMesa.so" else "libgl4es_114.so"
         val pojavArgs = listOf(
             "-Djava.home=${jvmHome.absolutePath}",
             "-Djava.io.tmpdir=${tmpDir.absolutePath}",
@@ -404,7 +423,7 @@ class RuntimeManager(
             "-Djava.library.path=$libPath",
             "-Dos.name=Linux",
             "-Dos.version=Android-${Build.VERSION.RELEASE}",
-            "-Dorg.lwjgl.opengl.libname=libgl4es_114.so",
+            "-Dorg.lwjgl.opengl.libname=$glLibName",
             "-Dorg.lwjgl.freetype.libname=${lwjglDir.absolutePath}/libfreetype.so",
             "-Dorg.lwjgl.librarypath=${lwjglDir.absolutePath}",
             "-Dorg.lwjgl.vulkan.libname=libvulkan.so",
@@ -412,6 +431,11 @@ class RuntimeManager(
             "-Dglfwstub.windowWidth=$w",
             "-Dglfwstub.windowHeight=$h",
             "-Dglfwstub.initEgl=false",
+            "-Duser.language=${java.util.Locale.getDefault().language}",
+            "-Duser.timezone=${java.util.TimeZone.getDefault().id}",
+            "-Dpojav.path.minecraft=${gameDir.absolutePath}",
+            "-Dpojav.path.private.account=${File(gameDir, "accounts").absolutePath}",
+            "-Dext.net.resolvPath=${resolvConf.absolutePath}",
             "-Dnet.minecraft.clientmodname=AxelLauncher",
             "-Dlog4j2.formatMsgNoLookups=true",
             "-Dfml.earlyprogresswindow=false",
@@ -475,7 +499,20 @@ class RuntimeManager(
             "POJAV_RENDERER" to rendererId,
             "AWTSTUB_WIDTH" to w.toString(),
             "AWTSTUB_HEIGHT" to h.toString(),
+            // Sisa environment JREUtils.setJavaEnvironment milik Pojav.
+            "MESA_GLSL_CACHE_DIR" to tmpDir.absolutePath,
+            "force_glsl_extensions_warn" to "true",
+            "allow_higher_compat_version" to "true",
+            "allow_glsl_extension_directive_midshader" to "true",
+            "MESA_LOADER_DRIVER_OVERRIDE" to "zink",
+            "VTEST_SOCKET_NAME" to File(tmpDir, ".virgl_test").absolutePath,
+            "PATH" to "${jvmHome.absolutePath}/bin:${System.getenv("PATH") ?: "/system/bin:/vendor/bin"}",
         )
+        // Pojav mematikan iterator EMUI di perangkat Huawei/Honor (penyebab hang).
+        val manufacturer = (Build.MANUFACTURER ?: "").uppercase()
+        if (manufacturer.contains("HUAWEI") || manufacturer.contains("HONOR")) {
+            env["POJAV_EMUI_ITERATOR_MITIGATE"] = "1"
+        }
         return JvmLaunchSpec(jvmArgs = jvmArgs, env = env, warnings = warnings)
     }
 

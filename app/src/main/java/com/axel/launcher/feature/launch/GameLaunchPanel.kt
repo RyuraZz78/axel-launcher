@@ -290,6 +290,11 @@ fun GameLaunchPanel(
             // Pengaturan global dari menu Setting: batas FPS (options.txt),
             // resolusi jendela game, dan renderer grafis.
             GameSettings.applyFpsLimit(gameDir, launchSettings.fpsLimit)
+            GameSettings.applyWindowOptions(
+                gameDir,
+                launchSettings.windowWidth.coerceIn(320, 3840),
+                launchSettings.windowHeight.coerceIn(240, 2160),
+            )
             val spec = runtimeManager.buildLaunchSpec(
                 profile, gameDir, instance.minecraftVersion, assetsDir,
                 username = resolvedAccount?.username ?: username,

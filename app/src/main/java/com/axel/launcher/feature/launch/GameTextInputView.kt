@@ -144,7 +144,7 @@ class GameTextInputView(context: Context) : EditText(context) {
     private fun fillFiller() {
         updatingText = true
         runCatching {
-            val e = editable
+            val e = text ?: return@runCatching
             e.clear()
             e.append(filler)
             Selection.setSelection(e, filler.length)

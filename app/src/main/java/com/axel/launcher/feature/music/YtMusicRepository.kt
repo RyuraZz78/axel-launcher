@@ -15,6 +15,7 @@ import org.schabi.newpipe.extractor.stream.AudioStream
 import org.schabi.newpipe.extractor.stream.DeliveryMethod
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /** Stream audio hasil ekstraksi YouTube Music untuk diputar ExoPlayer. */
@@ -82,12 +83,23 @@ private class OkHttpDownloader(
 object YtMusicRepository {
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .callTimeout(45, TimeUnit.SECONDS)
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(25, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .build()
+    }
+
+    // Cache memori: pencarian/query sama & resolve videoId yang sama tidak
+    // mengulang request NewPipe yang mahal. Stream URL YouTube kedaluwarsa
+    // dalam beberapa jam — TTL resolve dibuat pendek (30 mnt) dan controller
+    // memanggil [invalidateResolved] sebelum retry agar selalu dapat URL baru.
+    private val searchCache = ConcurrentHashMap<String, Pair<List<MusicTrack>, Long>>()
+    private val resolveCache = ConcurrentHashMap<String, Pair<ResolvedAudio, Long>>()
+
+    fun invalidateResolved(videoId: String) {
+        resolveCache.remove(videoId)
     }
 
     @Volatile private var initialized = false
@@ -113,9 +125,13 @@ object YtMusicRepository {
 
     /** Cari lagu di YouTube Music. Melempar exception bila gagal (dipetakan UI). */
     fun search(query: String, limit: Int = 20): List<MusicTrack> {
-        ensureInitialized()
         val q = query.trim()
         if (q.isEmpty()) return emptyList()
+        val cacheKey = q.lowercase()
+        searchCache[cacheKey]?.let { (cached, at) ->
+            if (System.currentTimeMillis() - at < SEARCH_TTL_MS) return cached.take(limit)
+        }
+        ensureInitialized()
         val factory = ServiceList.YouTube.searchQHFactory
         val handler = factory.fromQuery(
             q,
@@ -123,7 +139,7 @@ object YtMusicRepository {
             "",
         )
         val info = SearchInfo.getInfo(ServiceList.YouTube, handler)
-        return info.relatedItems
+        val results = info.relatedItems
             .filterIsInstance<StreamInfoItem>()
             .mapNotNull { item ->
                 val url = item.url.orEmpty()
@@ -144,13 +160,21 @@ object YtMusicRepository {
             }
             .distinctBy { it.videoId }
             .take(limit)
+        if (results.isNotEmpty()) {
+            if (searchCache.size > 50) searchCache.clear()
+            searchCache[cacheKey] = results to System.currentTimeMillis()
+        }
+        return results
     }
 
     /** Ambil stream audio yang bisa diputar ExoPlayer untuk [track] (wajib punya videoId). */
     fun resolveAudio(track: MusicTrack): ResolvedAudio {
-        ensureInitialized()
         val id = track.videoId.takeIf { it.isNotBlank() }
             ?: throw IllegalArgumentException("Track has no YouTube Music videoId")
+        resolveCache[id]?.let { (cached, at) ->
+            if (System.currentTimeMillis() - at < RESOLVE_TTL_MS) return cached
+        }
+        ensureInitialized()
         val info = StreamInfo.getInfo(ServiceList.YouTube, watchUrl(id))
         val streams = info.audioStreams.orEmpty()
         if (streams.isEmpty()) {
@@ -173,7 +197,7 @@ object YtMusicRepository {
         val mime = best.format?.mimeType?.takeIf { it.isNotBlank() } ?: "audio/mp4"
         val durSec = info.duration.coerceAtLeast(0)
         val bitrate = (if (best.averageBitrate > 0) best.averageBitrate else best.bitrate) / 1000
-        return ResolvedAudio(
+        val resolved = ResolvedAudio(
             url = best.content,
             mimeType = mime,
             durationMs = if (durSec > 0) durSec * 1000L else track.durationMs,
@@ -181,5 +205,11 @@ object YtMusicRepository {
             artist = info.uploaderName.orEmpty().ifBlank { track.artist },
             bitrateKbps = bitrate,
         )
+        if (resolveCache.size > 50) resolveCache.clear()
+        resolveCache[id] = resolved to System.currentTimeMillis()
+        return resolved
     }
+
+    private const val SEARCH_TTL_MS = 10 * 60 * 1000L
+    private const val RESOLVE_TTL_MS = 30 * 60 * 1000L
 }

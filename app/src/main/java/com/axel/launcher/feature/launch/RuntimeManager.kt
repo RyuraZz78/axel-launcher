@@ -67,6 +67,7 @@ data class RuntimeStatus(
             add(
                 when {
                     requiredJava <= 8 -> "OpenJDK for Android (JVM) — download Pojav JRE8 (required by this Minecraft version)"
+                    requiredJava > 21 -> "OpenJDK for Android (JVM) — download Pojav JRE25 (required by this Minecraft version)"
                     requiredJava >= 21 -> "OpenJDK for Android (JVM) — Pojav JRE21"
                     else -> "OpenJDK for Android (JVM) — download Pojav JRE17"
                 }
@@ -118,10 +119,13 @@ class RuntimeManager(
         val jre8Ok = pojavInstaller?.isJre8Installed() == true
         val jre17Ok = pojavInstaller?.isJreInstalled() == true
         val jre21Ok = pojavInstaller?.isJre21Installed() == true
+        val jre25Ok = pojavInstaller?.isJre25Installed() == true
         val pojavJreOk = when {
             requiredJava <= 8 -> jre8Ok
+            // 26.x ditulis untuk Java 25: JRE21 menolak class-nya (FC saat Play).
+            requiredJava > 21 -> jre25Ok
             requiredJava >= 21 -> jre21Ok
-            else -> jre17Ok || jre21Ok
+            else -> jre17Ok || jre21Ok || jre25Ok
         }
         val jvmDir = File(runtimeRoot, "jvm")
         val legacyJvmOk = jvmDir.listFiles()?.any { it.name.endsWith(".so") } == true
@@ -362,23 +366,31 @@ class RuntimeManager(
         val jre8Home = File(runtimeRoot, "jre8")
         val jre17Home = File(runtimeRoot, "jre17")
         val jre21Home = File(runtimeRoot, "jre21")
+        val jre25Home = File(runtimeRoot, "jre25")
         val jre8Lib = findJvmIn(jre8Home)
         val jre17Lib = findJvmIn(jre17Home)
         val jre21Lib = findJvmIn(jre21Home)
+        val jre25Lib = findJvmIn(jre25Home)
         val jvmHome = when {
             requiredJava <= 8 && jre8Lib != null -> jre8Home
-            requiredJava >= 21 && jre21Lib != null -> jre21Home
+            requiredJava > 21 && jre25Lib != null -> jre25Home
+            requiredJava == 21 && jre21Lib != null -> jre21Home
+            requiredJava > 21 && jre21Lib != null -> jre21Home
+            requiredJava in 17..20 && jre17Lib != null -> jre17Home
             requiredJava <= 8 && jre17Lib != null -> jre17Home
             jre17Lib != null -> jre17Home
             jre21Lib != null -> jre21Home
+            jre25Lib != null -> jre25Home
             jre8Lib != null -> jre8Home
             else -> File(runtimeRoot, "jvm")
         }
         if (requiredJava <= 8 && jre8Lib == null) {
             warnings += "This version needs Java 8 but JRE8 is not installed — download Pojav JRE8 in the Play panel; " +
                 "Java 17/21 will make Minecraft $versionId exit immediately."
-        }
-        if (requiredJava >= 21 && jre21Lib == null) {
+        } else if (requiredJava > 21 && jre25Lib == null) {
+            warnings += "This version needs Java $requiredJava but JRE25 is not installed — download Pojav JRE25 in the Play panel; " +
+                "JRE21 will make Minecraft $versionId exit immediately (FC)."
+        } else if (requiredJava == 21 && jre21Lib == null) {
             warnings += "This version needs Java $requiredJava but JRE21 is not installed — it may fail to load."
         }
         if (installer?.isPojavBridgeInstalled() != true) {

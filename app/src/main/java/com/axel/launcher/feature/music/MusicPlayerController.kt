@@ -102,8 +102,8 @@ class MusicPlayerController(context: Context) {
                 "Accept-Language" to "id-ID,id;q=0.9,en;q=0.8",
             )
         )
-        .setConnectTimeoutMs(20_000)
-        .setReadTimeoutMs(30_000)
+        .setConnectTimeoutMs(8_000)
+        .setReadTimeoutMs(15_000)
         .setAllowCrossProtocolRedirects(true)
 
     private val audioAttributes = AudioAttributes.Builder()
@@ -119,14 +119,51 @@ class MusicPlayerController(context: Context) {
         .setBackBuffer(0, false)
         .build()
 
-    private val player: ExoPlayer = ExoPlayer.Builder(appContext)
-        .setMediaSourceFactory(DefaultMediaSourceFactory(httpDataSourceFactory))
-        .setLoadControl(loadControl)
-        // Jangan kelola audio focus sendiri: game (OpenAL) sering merebut fokus
-        // audio, dan ExoPlayer tidak boleh menjeda musik karenanya.
-        .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ false)
-        .setHandleAudioBecomingNoisy(false)
-        .build()
+    // Player LAZY: ExoPlayer hanya dibuat saat lagu pertama diputar.
+    // Membuat controller (saat aplikasi dibuka) tidak menyentuh ExoPlayer
+    // sama sekali — nol thread/codec/player sampai musik benar-benar dipakai.
+    // Semua pemakaian lama `player.…` tetap jalan lewat getter ini; jalur
+    // yang tidak boleh membuat player (pause/seek/volume/polling) memakai
+    // [playerInstance] langsung.
+    private var playerInstance: ExoPlayer? = null
+    private var idleReleaseJob: Job? = null
+
+    private val player: ExoPlayer get() = ensurePlayer()
+
+    private fun ensurePlayer(): ExoPlayer {
+        idleReleaseJob?.cancel(); idleReleaseJob = null
+        playerInstance?.let { return it }
+        val created = ExoPlayer.Builder(appContext)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(httpDataSourceFactory))
+            .setLoadControl(loadControl)
+            // Jangan kelola audio focus sendiri: game (OpenAL) sering merebut fokus
+            // audio, dan ExoPlayer tidak boleh menjeda musik karenanya.
+            .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ false)
+            .setHandleAudioBecomingNoisy(false)
+            .build()
+        playerInstance = created
+        runCatching { created.volume = _state.value.volume }
+        runCatching { created.addListener(playerListener) }
+        return created
+    }
+
+    /** Lepas player sepenuhnya setelah idle — dipanggil timer & [release]. */
+    private fun releasePlayerInstance() {
+        idleReleaseJob?.cancel(); idleReleaseJob = null
+        val p = playerInstance ?: return
+        playerInstance = null
+        runCatching { p.release() }
+    }
+
+    /** 5 menit setelah pause/stop, bebaskan player (thread & codec untuk game). */
+    private fun scheduleIdleRelease() {
+        if (playerInstance == null) return
+        idleReleaseJob?.cancel()
+        idleReleaseJob = scope.launch {
+            delay(IDLE_RELEASE_MS)
+            if (!playIntent) releasePlayerInstance()
+        }
+    }
 
     private val _state = MutableStateFlow(MusicUiState())
     val state: StateFlow<MusicUiState> = _state.asStateFlow()
@@ -147,10 +184,34 @@ class MusicPlayerController(context: Context) {
     init {
         val rawVolume = prefs.getFloat("volume", 0.8f)
         val savedVolume = if (rawVolume.isFinite()) rawVolume.coerceIn(0f, 1f) else 0.8f
-        runCatching { player.volume = savedVolume }
         val savedTracks = loadTracks()
         _state.value = MusicUiState(volume = savedVolume, tracks = savedTracks)
-        player.addListener(object : Player.Listener {
+        // Polling posisi HANYA selama player benar-benar ada; tanpa player
+        // (musik belum pernah diputar / sudah idle-release) loop tidur 2 dtk
+        // dan tidak pernah membuat player hanya untuk mengecek posisi.
+        scope.launch {
+            while (true) {
+                val p = playerInstance
+                if (p == null) {
+                    delay(2_000)
+                    continue
+                }
+                delay(500)
+                val s = _state.value
+                if (p.isPlaying || p.playbackState == Player.STATE_READY) {
+                    val pos = runCatching { p.currentPosition }.getOrDefault(0L).coerceAtLeast(0L)
+                    val dur = runCatching { p.duration }.getOrDefault(0L)
+                        .takeIf { it > 0L } ?: s.durationMs
+                    if (pos != s.positionMs || dur != s.durationMs) {
+                        _state.update { it.copy(positionMs = pos, durationMs = dur) }
+                    }
+                }
+            }
+        }
+    }
+
+    // Listener dipasang ensurePlayer() setiap player dibuat (termasuk setelah idle-release).
+    private val playerListener = object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 _state.update {
                     it.copy(
@@ -189,22 +250,6 @@ class MusicPlayerController(context: Context) {
                     "Failed to play YouTube Music stream: " + detail,
                 )
             }
-        })
-        // Polling posisi ringan selama player aktif (500 ms).
-        scope.launch {
-            while (true) {
-                delay(500)
-                val s = _state.value
-                if (player.isPlaying || player.playbackState == Player.STATE_READY) {
-                    val pos = runCatching { player.currentPosition }.getOrDefault(0L).coerceAtLeast(0L)
-                    val dur = runCatching { player.duration }.getOrDefault(0L)
-                        .takeIf { it > 0L } ?: s.durationMs
-                    if (pos != s.positionMs || dur != s.durationMs) {
-                        _state.update { it.copy(positionMs = pos, durationMs = dur) }
-                    }
-                }
-            }
-        }
     }
 
     private fun logMusic(message: String) {
@@ -340,7 +385,7 @@ class MusicPlayerController(context: Context) {
             retryJob = null
             playIntent = false
             retryCount = 0
-            runCatching { player.stop() }
+            runCatching { playerInstance?.stop() }
             _state.update {
                 it.copy(
                     isPlaying = false, isBuffering = false, resolving = false,
@@ -356,7 +401,7 @@ class MusicPlayerController(context: Context) {
         retryJob = null
         playIntent = false
         retryCount = 0
-        runCatching { player.stop() }
+        runCatching { playerInstance?.stop() }
         saveTracks(emptyList())
         _state.update {
             it.copy(
@@ -387,7 +432,7 @@ class MusicPlayerController(context: Context) {
         if (!isRetry) retryCount = 0
         playIntent = true
         val resumeAt = startAtMs.coerceAtLeast(0L)
-        runCatching { player.stop() }
+        runCatching { playerInstance?.stop() }
         _state.update {
             it.copy(
                 currentIndex = index,
@@ -461,7 +506,9 @@ class MusicPlayerController(context: Context) {
             retryCount = attempt
             val resumeAt = s.positionMs.coerceAtLeast(0L)
             logMusic("retry " + attempt + "/" + MAX_RETRIES + " at " + resumeAt + "ms: " + message)
-            runCatching { player.stop() }
+            // URL stream lama mungkin kedaluwarsa — buang dari cache agar retry me-resolve URL baru.
+            YtMusicRepository.invalidateResolved(track.videoId)
+            runCatching { playerInstance?.stop() }
             _state.update {
                 it.copy(
                     isPlaying = false,
@@ -498,8 +545,9 @@ class MusicPlayerController(context: Context) {
         playIntent = false
         retryJob?.cancel()
         retryJob = null
-        runCatching { player.pause() }
+        runCatching { playerInstance?.pause() }
         _state.update { it.copy(isPlaying = false, isBuffering = false) }
+        scheduleIdleRelease()
     }
 
     /** Hentikan pemutaran (bukan sekadar jeda): stream dihentikan dan posisi kembali ke awal. */
@@ -509,7 +557,7 @@ class MusicPlayerController(context: Context) {
         retryJob = null
         playIntent = false
         retryCount = 0
-        runCatching { player.stop() }
+        runCatching { playerInstance?.stop() }
         _state.update {
             it.copy(
                 isPlaying = false,
@@ -520,6 +568,7 @@ class MusicPlayerController(context: Context) {
                 error = null,
             )
         }
+        scheduleIdleRelease()
     }
 
     fun resume() {
@@ -530,10 +579,13 @@ class MusicPlayerController(context: Context) {
             return
         }
         playIntent = true
-        if (player.playbackState == Player.STATE_IDLE) {
+        // Tanpa player (belum pernah diputar / sudah idle-release): playIndex
+        // yang membuat player & me-resolve ulang — jangan buat player kosong.
+        if (playerInstance == null || playerInstance!!.playbackState == Player.STATE_IDLE) {
             val idx = s.currentIndex.takeIf { it in s.tracks.indices } ?: 0
             playIndex(idx)
         } else {
+            idleReleaseJob?.cancel(); idleReleaseJob = null
             retryCount = 0
             val ok = runCatching { player.play() }.isSuccess
             _state.update { it.copy(isPlaying = ok, error = null) }
@@ -556,9 +608,9 @@ class MusicPlayerController(context: Context) {
         val tracks = _state.value.tracks
         if (tracks.isEmpty()) return
         // Bila sudah lewat 3 detik, kembali ke awal lagu ini (perilaku umum player).
-        val pos = runCatching { player.currentPosition }.getOrDefault(0L)
+        val pos = runCatching { playerInstance?.currentPosition ?: 0L }.getOrDefault(0L)
         if (pos > 3000) {
-            runCatching { player.seekTo(0) }
+            runCatching { playerInstance?.seekTo(0) }
             _state.update { it.copy(positionMs = 0) }
             return
         }
@@ -569,14 +621,14 @@ class MusicPlayerController(context: Context) {
     fun seekTo(ms: Long) {
         val dur = _state.value.durationMs
         val clamped = ms.coerceAtLeast(0L).let { if (dur > 0) it.coerceAtMost(dur) else it }
-        runCatching { player.seekTo(clamped) }
+        runCatching { playerInstance?.seekTo(clamped) }
         _state.update { it.copy(positionMs = clamped) }
     }
 
     fun setVolume(v: Float) {
         if (!v.isFinite()) return
         val clamped = v.coerceIn(0f, 1f)
-        runCatching { player.volume = clamped }
+        runCatching { playerInstance?.volume = clamped }
         prefs.edit().putFloat("volume", clamped).apply()
         _state.update { it.copy(volume = clamped) }
     }
@@ -585,7 +637,7 @@ class MusicPlayerController(context: Context) {
     fun onGameStateChanged(running: Boolean) {
         if (!duckOnGameLaunch) return
         val v = _state.value.volume
-        runCatching { player.volume = if (running) 0.2f else v }
+        runCatching { playerInstance?.volume = if (running) 0.2f else v }
     }
 
     fun clearError() = _state.update { it.copy(error = null) }
@@ -596,11 +648,12 @@ class MusicPlayerController(context: Context) {
         playIntent = false
         retryJob?.cancel()
         retryJob = null
+        releasePlayerInstance()
         scope.cancel()
-        runCatching { player.release() }
     }
 
     private companion object {
         const val MAX_RETRIES = 3
+        const val IDLE_RELEASE_MS = 5 * 60 * 1000L
     }
 }

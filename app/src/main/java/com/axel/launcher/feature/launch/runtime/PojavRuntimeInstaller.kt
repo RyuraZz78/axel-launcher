@@ -128,6 +128,7 @@ class PojavRuntimeInstaller(
     val jreDir: File get() = File(runtimeRoot, "jre17")
     val jre21Dir: File get() = File(runtimeRoot, "jre21")
     val jre8Dir: File get() = File(runtimeRoot, "jre8")
+    val jre25Dir: File get() = File(runtimeRoot, "jre25")
     val jre21Marker: File get() = File(jre21Dir, ".axel-jre21-installed")
     val lwjglDir: File get() = File(runtimeRoot, "lwjgl-bridge")
 
@@ -250,6 +251,12 @@ class PojavRuntimeInstaller(
         )
         if (c.any { it.exists() && it.length() > 0 }) return true
         return jre21Dir.walkTopDown().any { it.isFile && it.name == "libjvm.so" && it.length() > 0 }
+    }
+
+    /** JRE25 terpasang? (untuk Minecraft 26.x yang ditulis bagi Java 25). */
+    fun isJre25Installed(): Boolean {
+        if (!jre25Dir.exists()) return false
+        return jre25Dir.walkTopDown().any { it.isFile && it.name == "libjvm.so" && it.length() > 0 }
     }
 
     /** JRE8 terpasang di runtime/jre8? (untuk Minecraft 1.16.5 dan lebih lama). */
@@ -412,6 +419,97 @@ class PojavRuntimeInstaller(
      */
     suspend fun downloadAndInstallJre8(onProgress: (Float) -> Unit = {}): Int = withContext(io) {
         downloadTarXz(jre8DownloadUrl(), jre8FileName(), jre8Dir, onProgress)
+    }
+
+    /**
+     * Unduh JRE25 Android lalu ekstrak ke runtime/jre25/ — wajib untuk
+     * Minecraft 26.x (javaVersion.majorVersion 25); JRE21 menolak class
+     * Java 25 dan game langsung FC. Sumber: rilis "rolling" resmi
+     * MojoLauncher/android-openjdk-build-multiarch (`jre25-pojav.zip`,
+     * berisi universal.tar.xz + bin-<arch>.tar.xz seperti bundel Pojav).
+     */
+    suspend fun downloadAndInstallJre25(onProgress: (Float) -> Unit = {}): Int = withContext(io) {
+        val zipFile = File(runtimeRoot, "jre25-pojav.zip").apply { parentFile?.mkdirs() }
+        try {
+            val req = Request.Builder()
+                .url("https://github.com/MojoLauncher/android-openjdk-build-multiarch/releases/download/rolling/jre25-pojav.zip")
+                .header("User-Agent", UA)
+                .header("Accept", "application/octet-stream")
+                .get().build()
+            http.newCall(req).execute().use { resp ->
+                check(resp.isSuccessful) { "Pojav JRE25 download HTTP ${resp.code}" }
+                val body = resp.body ?: error("Empty body from the JRE25 GitHub release")
+                val total = body.contentLength().takeIf { it > 0 } ?: -1L
+                BufferedInputStream(body.byteStream(), 64 * 1024).use { input ->
+                    FileOutputStream(zipFile).use { out ->
+                        val buf = ByteArray(64 * 1024)
+                        var done = 0L
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            out.write(buf, 0, n)
+                            done += n
+                            if (total > 0) onProgress(done.toFloat() / total) else onProgress(-1f)
+                        }
+                    }
+                }
+            }
+            val count = extractJre25Zip(zipFile, jre25Dir)
+            check(isJre25Installed()) {
+                "jre25-pojav.zip did not contain libjvm.so for this device ABI (${archForDevice()})."
+            }
+            count
+        } finally {
+            zipFile.delete()
+        }
+    }
+
+    /** Ekstrak zip JRE25 split (universal + bin-<arch>) ke [destDir], digabung. */
+    private fun extractJre25Zip(archive: File, destDir: File): Int {
+        destDir.mkdirs()
+        java.util.zip.ZipFile(archive).use { zip ->
+            val entries = zip.entries().toList()
+            val tars = entries.filter {
+                !it.isDirectory && it.name.replace('\\', '/').lowercase().endsWith(".tar.xz")
+            }
+            fun extractEntry(entry: java.util.zip.ZipEntry): Int {
+                val tmp = File(runtimeRoot, "jre25-entry.tar.xz")
+                zip.getInputStream(entry).use { zin ->
+                    FileOutputStream(tmp).use { out -> zin.copyTo(out, 64 * 1024) }
+                }
+                return try {
+                    extractTarXz(tmp, destDir)
+                } finally {
+                    tmp.delete()
+                }
+            }
+            val tokens = when (archForDevice()) {
+                "arm64" -> listOf("arm64", "aarch64")
+                "x86_64" -> listOf("x86_64", "x86-64")
+                "arm" -> listOf("arm", "armeabi", "arm32")
+                else -> listOf("x86", "i686", "i386")
+            }
+            fun archMatches(name: String): Boolean {
+                val n = name.replace('\\', '/').lowercase()
+                return (archForDevice() != "arm" || (!n.contains("arm64") && !n.contains("aarch64"))) &&
+                    (archForDevice() != "x86" || !n.contains("x86_64")) &&
+                    tokens.any { n.contains(it) }
+            }
+            val universal = tars.filter { it.name.contains("universal", ignoreCase = true) }
+            val bins = tars.filter { it.name.contains("bin", ignoreCase = true) }
+            var total = 0
+            if (universal.isNotEmpty() && bins.isNotEmpty()) {
+                for (e in universal) total += extractEntry(e)
+                val chosenBin = bins.firstOrNull { archMatches(it.name) }
+                    ?: error("JRE25 zip has no bin-<arch>.tar.xz for ${archForDevice()}: ${bins.joinToString(", ") { it.name }}")
+                total += extractEntry(chosenBin)
+                return total
+            }
+            val chosen = tars.firstOrNull { archMatches(it.name) } ?: tars.singleOrNull()
+                ?: error("JRE25 zip contains no usable .tar.xz for ${archForDevice()}.")
+            return extractEntry(chosen)
+        }
     }
 
     private suspend fun downloadTarXz(

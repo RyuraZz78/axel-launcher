@@ -240,17 +240,25 @@ fun GameLaunchPanel(
                     return@launch
                 }
                 // 2) JRE sesuai versi Minecraft: JRE8 untuk versi lama (<= 1.16.5, mis. 1.12),
-                //    JRE17 untuk versi lain.
+                //    JRE25 untuk 26.x, JRE17 untuk versi lain.
                 val st0 = status
                 if (st0 != null && !st0.androidJvmPresent) {
-                    if (st0.requiredJava <= 8) {
-                        message = "Preparing to play… downloading Pojav JRE8 (required by Minecraft ${st0.versionId})."
-                        runCatching { inst.downloadAndInstallJre8 { p -> jreProgress = p } }
-                            .onFailure { e -> message = "Failed to download Pojav JRE8: " + (e.message ?: "error") + ". Try again with the button below." }
-                    } else {
-                        message = "Preparing to play… downloading Pojav JRE17."
-                        runCatching { inst.downloadAndInstallJre { p -> jreProgress = p } }
-                            .onFailure { e -> message = "Failed to download Pojav JRE17: " + (e.message ?: "error") + ". Try again with the button below." }
+                    when {
+                        st0.requiredJava <= 8 -> {
+                            message = "Preparing to play… downloading Pojav JRE8 (required by Minecraft ${st0.versionId})."
+                            runCatching { inst.downloadAndInstallJre8 { p -> jreProgress = p } }
+                                .onFailure { e -> message = "Failed to download Pojav JRE8: " + (e.message ?: "error") + ". Try again with the button below." }
+                        }
+                        st0.requiredJava > 21 -> {
+                            message = "Preparing to play… downloading Pojav JRE25 (required by Minecraft ${st0.versionId})."
+                            runCatching { inst.downloadAndInstallJre25 { p -> jreProgress = p } }
+                                .onFailure { e -> message = "Failed to download Pojav JRE25: " + (e.message ?: "error") + ". Try again with the button below." }
+                        }
+                        else -> {
+                            message = "Preparing to play… downloading Pojav JRE17."
+                            runCatching { inst.downloadAndInstallJre { p -> jreProgress = p } }
+                                .onFailure { e -> message = "Failed to download Pojav JRE17: " + (e.message ?: "error") + ". Try again with the button below." }
+                        }
                     }
                     jreProgress = null
                 }
@@ -279,18 +287,26 @@ fun GameLaunchPanel(
     }
     fun downloadJre() {
         val inst = installer ?: run { message = "Runtime installer is not available."; return }
-        val needJava8 = (status?.requiredJava ?: 17) <= 8
+        val required = status?.requiredJava ?: 17
+        val needJava8 = required <= 8
+        val needJava25 = required > 21
         importing = true
         jreProgress = 0f
         scope.launch {
             runCatching {
-                if (needJava8) inst.downloadAndInstallJre8 { p -> jreProgress = p }
-                else inst.downloadAndInstallJre { p -> jreProgress = p }
+                when {
+                    needJava8 -> inst.downloadAndInstallJre8 { p -> jreProgress = p }
+                    needJava25 -> inst.downloadAndInstallJre25 { p -> jreProgress = p }
+                    else -> inst.downloadAndInstallJre { p -> jreProgress = p }
+                }
             }
                 .onSuccess { n ->
                     importing = false; jreProgress = null
-                    message = if (needJava8) "Pojav JRE8 installed ($n files from ${inst.jre8FileName()})."
-                    else "Pojav JRE17 installed ($n files from ${inst.jreFileName()})."
+                    message = when {
+                        needJava8 -> "Pojav JRE8 installed ($n files from ${inst.jre8FileName()})."
+                        needJava25 -> "Pojav JRE25 installed ($n files)."
+                        else -> "Pojav JRE17 installed ($n files from ${inst.jreFileName()})."
+                    }
                     refresh()
                 }
                 .onFailure { e ->
@@ -695,7 +711,11 @@ fun GameLaunchPanel(
                                 ) {
                                     if (importing) Text("Processing…")
                                     else {
-                                        val label = if (st.requiredJava <= 8) "Download Pojav JRE8" else "Download Pojav JRE17"
+                                        val label = when {
+                                            st.requiredJava <= 8 -> "Download Pojav JRE8"
+                                            st.requiredJava > 21 -> "Download Pojav JRE25"
+                                            else -> "Download Pojav JRE17"
+                                        }
                                         IconLabel(MinimalIconKind.DOWNLOAD, label, tint = MaterialTheme.colorScheme.onPrimary)
                                     }
                                 }

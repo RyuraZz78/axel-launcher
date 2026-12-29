@@ -3,7 +3,9 @@ package com.axel.launcher.feature.account
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -209,6 +211,10 @@ fun MicrosoftLoginDialog(
         onDismissRequest = { cancelAll(); onDismiss() },
         title = { Text("Accounts") },
         text = {
+            // Tinggi DIBATASI: isi teks AlertDialog diukur dengan batas tak
+            // hingga — verticalScroll langsung di sini melempar
+            // IllegalStateException (infinity constraints) = FC saat dibuka.
+            Box(Modifier.heightIn(max = 360.dp)) {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 // ── Daftar akun tersimpan ──
                 if (accounts.isEmpty()) {
@@ -436,6 +442,7 @@ fun MicrosoftLoginDialog(
                     Text(it, style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.primary)
                 }
+            }
             }
         },
         confirmButton = {},

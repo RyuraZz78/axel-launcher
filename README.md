@@ -229,6 +229,14 @@ Ini bagian terpenting — jangan lewati sebelum menulis kode launch.
 ## 0.9.28 — Fix import MojangClient di panel Mainkan
 - Menambahkan import `MojangClient` yang hilang di `GameLaunchPanel.kt` (penyebab gagal kompilasi CI 0.9.27). Audit statis internal: import, tanda tangan fungsi, simbol JNI, dan keseimbangan kurung semua diverifikasi.
 
+## 0.9.68 — Tombol Keyboard default yang tetap tampil di menu
+- Tombol kontrol **Keyboard** ditambahkan ke kontrol default (baris atas, di antara Debug F3 dan Perspective F5, ikon keyboard). Menekannya membuka/menutup keyboard virtual Android; tombol menyala saat keyboard aktif.
+- Tombol Keyboard **tetap tampil di menu** Minecraft (bukan hanya in-game) sehingga kolom teks seperti Create New World, Edit Server, atau pencarian bisa diisi; di dalam game tetap mengikuti daftar fitur yang aktif.
+- Ketikan diteruskan ke game lewat bridge native: karakter lewat event baru `TYPE_CHAR` (9), Backspace sebagai tombol GLFW 259 + char, Enter sebagai tombol GLFW 257 lalu keyboard ditutup. Back saat keyboard terbuka hanya menutup keyboard, tidak keluar game.
+- Implementasi memakai EditText tak terlihat (pola `TouchCharInput` Pojav) di dalam layar game; window memakai `SOFT_INPUT_ADJUST_NOTHING` sehingga keyboard muncul tanpa mengubah ukuran permukaan game.
+- `ControlPrefs` naik ke versi 7: tata letak & fitur lama direset sekali agar tombol Keyboard muncul di posisi default.
+- Catatan jujur: lolos cek statis; kompilasi lewat GitHub Actions dan pengujian di HP tetap diperlukan.
+
 ## 0.9.67 — Klik kiri/kanan, keluar inventory, hotbar sesuai aslinya, fullscreen penuh
 - Tombol **Attack (klik kiri)** dan **Interact (klik kanan)** kembali tampil di overlay kontrol in-game.
 - Setelah masuk dunia, saat inventory/GUI terbuka tombol **Inventory** dan **Pause** tetap tampil sehingga inventory selalu bisa ditutup; di menu utama overlay tetap tersembunyi.

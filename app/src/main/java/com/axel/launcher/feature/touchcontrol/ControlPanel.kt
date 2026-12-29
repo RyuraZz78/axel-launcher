@@ -697,4 +697,5 @@ private fun featureLabel(f: OverlayFeature): String = when (f) {
     OverlayFeature.PAUSE -> "Pause (Esc)"
     OverlayFeature.DEBUG -> "Debug (F3)"
     OverlayFeature.COMMAND -> "Command (/)"
+    OverlayFeature.KEYBOARD -> "Keyboard"
 }

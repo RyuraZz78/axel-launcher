@@ -55,6 +55,8 @@ fun TouchOverlay(
     theme: OverlayTheme,
     visibleFeatures: Set<OverlayFeature>,
     onButton: (OverlayFeature, Boolean) -> Unit,
+    /** Fitur yang disorot aktif walau tidak ditekan (mis. Keyboard saat keyboard terbuka). */
+    activeFeatures: Set<OverlayFeature> = emptySet(),
     modifier: Modifier = Modifier,
     onMove: ((OverlayFeature, Float, Float) -> Unit)? = null,
     /** Tombol yang sedang dipilih di editor (disorot). */
@@ -116,6 +118,7 @@ fun TouchOverlay(
                 modifier = Modifier.offset(x = x, y = y),
                 dragMode = onMove != null,
                 selected = selectedFeature == layout.feature,
+                active = layout.feature in activeFeatures,
                 availWpx = with(density) { availW.toPx() },
                 availHpx = with(density) { availH.toPx() },
                 onPressed = { pressed -> onButton(layout.feature, pressed) },
@@ -180,6 +183,7 @@ private fun OverlayButton(
     modifier: Modifier,
     dragMode: Boolean,
     selected: Boolean,
+    active: Boolean,
     availWpx: Float,
     availHpx: Float,
     onPressed: (Boolean) -> Unit,
@@ -326,7 +330,7 @@ private fun OverlayButton(
     // Joystick tidak berubah warna/ukuran/tebal bingkai saat sedang dipakai —
     // hanya disorot ketika dipilih di mode editor.
     val pressedVisual = pressed && !isJoystick
-    val highlighted = if (isJoystick) (dragMode && selected) else (pressed || (dragMode && selected))
+    val highlighted = if (isJoystick) (dragMode && selected) else (pressed || active || (dragMode && selected))
     val bg = when {
         highlighted -> theme.accent
         else -> theme.container
@@ -345,7 +349,7 @@ private fun OverlayButton(
                 when {
                     dragMode && selected -> 4.dp
                     dragMode -> 2.5.dp
-                    pressedVisual -> 3.dp
+                    pressedVisual || active -> 3.dp
                     else -> 2.dp
                 },
                 borderColor,
@@ -541,6 +545,30 @@ private fun OverlayIcon(feature: OverlayFeature, color: Color, modifier: Modifie
                     }
                     drawPath(path, color, style = Stroke(width = s * 0.09f))
                     drawCircle(color, s * 0.10f, Offset(cx, cy))
+                }
+                OverlayFeature.KEYBOARD -> {
+                    // Keyboard: kotak tombol, dua baris titik, dan bilah spasi.
+                    drawRoundRect(
+                        color = color,
+                        topLeft = Offset(cx - s * 0.42f, cy - s * 0.28f),
+                        size = Size(s * 0.84f, s * 0.56f),
+                        cornerRadius = CornerRadius(s * 0.09f, s * 0.09f),
+                        style = Stroke(width = s * 0.085f),
+                    )
+                    val dot = s * 0.045f
+                    for (row in 0 until 2) {
+                        val yy = cy - s * 0.11f + row * s * 0.15f
+                        for (col in 0 until 4) {
+                            drawCircle(color, dot, Offset(cx + (-0.24f + col * 0.16f) * s, yy))
+                        }
+                    }
+                    drawLine(
+                        color,
+                        Offset(cx - s * 0.20f, cy + s * 0.20f),
+                        Offset(cx + s * 0.20f, cy + s * 0.20f),
+                        strokeWidth = s * 0.075f,
+                        cap = StrokeCap.Round,
+                    )
                 }
                 else -> {
                     drawCircle(color, s * 0.12f, Offset(cx, cy))

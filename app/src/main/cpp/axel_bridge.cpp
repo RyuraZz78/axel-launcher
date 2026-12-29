@@ -528,6 +528,12 @@ static void sendInput(int eventType, float a, float b, float c) {
         case 8: // MOUSE_UP: a = tombol (0 kiri, 1 kanan)
             if (in->sendMouseButton) in->sendMouseButton((jint) a, GLFW_RELEASE, 0);
             break;
+        case 9: { // TYPE_CHAR: a = UTF-16 code unit dari keyboard virtual Android
+            jchar ch = (jchar) ((int) a);
+            if (in->sendCharMods) in->sendCharMods(ch, 0);
+            if (in->sendChar) in->sendChar(ch);
+            break;
+        }
         default:
             break;
     }

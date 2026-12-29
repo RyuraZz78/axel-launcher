@@ -23,6 +23,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -77,6 +78,9 @@ import kotlin.math.roundToInt
  *  - Status bar & navigation bar disembunyikan otomatis (immersive sticky)
  *    dan disembunyikan ulang bila muncul lagi.
  *  - Tombol overlay meneruskan KEY_DOWN/KEY_UP (keycode GLFW) ke bridge.
+ *  - Tombol Keyboard default membuka keyboard virtual Android (EditText
+ *    tersembunyi); ketikan/Backspace/Enter diteruskan ke game dan tombolnya
+ *    tetap tampil saat di menu agar kolom teks menu bisa diisi.
  * Surface hanya hidup selama composable ini di komposisi; tidak disimpan.
  */
 @Composable
@@ -183,6 +187,14 @@ private fun GameScreenBody(
     // True setelah pemain pernah masuk ke dunia: saat inventory/GUI terbuka,
     // tombol Inventory & Pause tetap ditampilkan agar inventory bisa ditutup.
     var enteredWorld by remember { mutableStateOf(false) }
+    // Keyboard virtual (tombol KEYBOARD): status aktif untuk sorotan tombol.
+    var keyboardActive by remember { mutableStateOf(false) }
+    // Referensi EditText tersembunyi disimpan di holder non-state agar factory
+    // AndroidView tidak menulis state Compose saat komposisi.
+    val textInputHolder = remember { TextInputHolder() }
+    DisposableEffect(Unit) {
+        onDispose { runCatching { textInputHolder.view?.disableInput() } }
+    }
     val winW = env["AXEL_WINDOW_WIDTH"]?.toIntOrNull()?.coerceIn(2, 8192) ?: 1280
     val winH = env["AXEL_WINDOW_HEIGHT"]?.toIntOrNull()?.coerceIn(2, 8192) ?: 720
     // Hotbar Minecraft asli: 182 x 22 GUI px dikali GUI scale (options.txt
@@ -346,6 +358,18 @@ private fun GameScreenBody(
                 },
         )
 
+        // EditText tak terlihat untuk tombol Keyboard: menangkap ketikan
+        // keyboard virtual Android lalu meneruskannya ke Minecraft.
+        AndroidView(
+            factory = { ctx ->
+                val input = GameTextInputView(ctx)
+                input.onActiveChanged = { active -> keyboardActive = active }
+                textInputHolder.view = input
+                input
+            },
+            modifier = Modifier.align(Alignment.BottomStart).size(1.dp).alpha(0f),
+        )
+
         // Arah gerak aktif dari joystick/d-pad (keycode GLFW: W A S D).
         val moveKeys = remember { mutableSetOf<Int>() }
         val pressedOverlayKeys = remember { mutableSetOf<Int>() }
@@ -399,22 +423,30 @@ private fun GameScreenBody(
             }
         }
 
-        // Di menu utama Minecraft overlay penuh disembunyikan. Setelah pernah
-        // masuk dunia, saat inventory/GUI terbuka hanya tombol Inventory dan
-        // Pause yang tampil agar pemain bisa keluar dari inventory kapan saja.
-        val guiExitOnly = enteredWorld && !inGame
-        if (inGame || guiExitOnly) {
+        // Di menu utama Minecraft overlay penuh disembunyikan, KECUALI tombol
+        // Keyboard (bila diaktifkan di fitur) yang tetap tampil agar keyboard
+        // virtual bisa dibuka untuk mengisi kolom teks di menu. Setelah pernah
+        // masuk dunia, saat inventory/GUI terbuka tombol Inventory dan Pause
+        // ikut tampil agar pemain bisa keluar dari inventory kapan saja.
+        val menuFeatures = mutableSetOf<OverlayFeature>()
+        if (OverlayFeature.KEYBOARD in visibleFeatures) menuFeatures.add(OverlayFeature.KEYBOARD)
+        if (enteredWorld) {
+            menuFeatures.add(OverlayFeature.INVENTORY)
+            menuFeatures.add(OverlayFeature.PAUSE)
+        }
+        if (inGame || menuFeatures.isNotEmpty()) {
         // Overlay sentuh aktif — event diteruskan ke bridge, BUKAN hilang.
         TouchOverlay(
             theme = theme,
-            visibleFeatures = if (inGame) visibleFeatures else setOf(
-                OverlayFeature.INVENTORY, OverlayFeature.PAUSE,
-            ),
+            visibleFeatures = if (inGame) visibleFeatures else menuFeatures,
+            activeFeatures = if (keyboardActive) setOf(OverlayFeature.KEYBOARD) else emptySet<OverlayFeature>(),
             onButton = { feature, pressed ->
                 when (feature) {
                     // Gerak & hotbar ditangani lewat onJoystick/onHotbarSlot.
                     OverlayFeature.JOYSTICK, OverlayFeature.DPAD,
                     OverlayFeature.CAMERA_GESTURE -> Unit
+                    // Tombol keyboard virtual: buka/tutup keyboard Android.
+                    OverlayFeature.KEYBOARD -> if (pressed) textInputHolder.view?.toggleInput()
                     OverlayFeature.ATTACK, OverlayFeature.INTERACT -> {
                         // Klik kiri (Attack) / klik kanan (Interact) di posisi kursor.
                         val button = if (feature == OverlayFeature.ATTACK) 0f else 1f
@@ -544,6 +576,11 @@ private fun GameScreenBody(
     }
 }
 
+
+/** Wadah referensi EditText keyboard virtual (bukan state Compose). */
+private class TextInputHolder {
+    var view: GameTextInputView? = null
+}
 
 /** Cari Activity induk dari Context (Compose LocalContext bisa berupa wrapper). */
 private fun findActivity(context: Context?): Activity? {

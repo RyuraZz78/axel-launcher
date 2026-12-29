@@ -12,16 +12,17 @@ enum class OverlayFeature {
     JOYSTICK, DPAD, JUMP, SNEAK, SPRINT, ATTACK, INTERACT, CAMERA_GESTURE, INVENTORY,
     // Tombol tambahan yang bisa ditambahkan pengguna lewat menu Setting > Kontrol
     // atau tombol "Add button" di editor kontrol layar penuh.
-    CHAT, DROP, PERSPECTIVE, PAUSE, DEBUG, COMMAND;
+    CHAT, DROP, PERSPECTIVE, PAUSE, DEBUG, COMMAND, KEYBOARD;
 
     companion object {
         /**
-         * Kontrol default: ESC, F3, F5, Command (/), joystick, klik kiri
-         * (Attack), klik kanan (Interact), lompat, jongkok, dan inventori.
+         * Kontrol default: ESC, F3, F5, Command (/), Keyboard virtual,
+         * joystick, klik kiri (Attack), klik kanan (Interact), lompat,
+         * jongkok, dan inventori.
          */
         val defaultVisible: Set<OverlayFeature> = setOf(
             JOYSTICK, ATTACK, INTERACT, JUMP, SNEAK, INVENTORY,
-            PAUSE, DEBUG, PERSPECTIVE, COMMAND,
+            PAUSE, DEBUG, PERSPECTIVE, COMMAND, KEYBOARD,
         )
         /** Tombol opsional yang belum tampil default dan bisa ditambahkan pengguna. */
         val extraButtons: Set<OverlayFeature> = entries.toSet() - defaultVisible
@@ -78,6 +79,8 @@ data class OverlayTheme(
             ControlButtonLayout(OverlayFeature.COMMAND, -0.30f, -0.85f, 52f),
             ControlButtonLayout(OverlayFeature.DEBUG, 0.12f, -0.85f, 52f),
             ControlButtonLayout(OverlayFeature.PERSPECTIVE, 0.62f, -0.85f, 52f),
+            // Keyboard virtual Android (tetap tampil juga saat di menu).
+            ControlButtonLayout(OverlayFeature.KEYBOARD, 0.37f, -0.85f, 52f),
             // Tombol opsional (tersembunyi sampai ditambahkan pengguna).
             ControlButtonLayout(OverlayFeature.SPRINT, 0.43f, -0.30f, 66f),
             ControlButtonLayout(OverlayFeature.DPAD, -0.68f, 0.16f, 140f),

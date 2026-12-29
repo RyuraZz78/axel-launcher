@@ -116,5 +116,6 @@ object NativeBridge {
         const val SCROLL = 6         // a=xoffset, b=yoffset (roda mouse)
         const val MOUSE_DOWN = 7     // a=tombol (0 kiri, 1 kanan)
         const val MOUSE_UP = 8       // a=tombol (0 kiri, 1 kanan)
+        const val TYPE_CHAR = 9      // a=UTF-16 code unit karakter keyboard virtual
     }
 }

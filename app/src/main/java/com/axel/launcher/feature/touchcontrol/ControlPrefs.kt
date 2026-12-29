@@ -22,12 +22,12 @@ object ControlPrefs {
     private const val KEY_MUSIC_X = "musicPillX"
     private const val KEY_MUSIC_Y = "musicPillY"
     /**
-     * Versi 6: tombol klik kiri/kanan (Attack/Interact) dikembalikan ke kontrol
-     * default — tata letak & fitur versi lama direset sekali agar kedua tombol
-     * itu muncul dengan posisi default.
+     * Versi 7: tombol Keyboard virtual ditambahkan ke kontrol default (tetap
+     * tampil di menu) — tata letak & fitur versi lama direset sekali agar
+     * tombol baru muncul dengan posisi default.
      */
-    private const val LAYOUT_VERSION = 6
-    private const val FEATURES_VERSION = 6
+    private const val LAYOUT_VERSION = 7
+    private const val FEATURES_VERSION = 7
     private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
 
     fun prefs(context: Context) =
@@ -66,8 +66,8 @@ object ControlPrefs {
     fun loadFeatures(context: Context): Set<OverlayFeature> {
         val p = prefs(context)
         if (p.getInt(KEY_FEATURES_VERSION, 1) < FEATURES_VERSION) {
-            // Migrasi v6: pakai set kontrol default terbaru (ESC, F3, F5, Command,
-            // joystick, klik kiri/kanan, lompat, jongkok, inventori).
+            // Migrasi v7: pakai set kontrol default terbaru (ESC, F3, F5, Command,
+            // Keyboard, joystick, klik kiri/kanan, lompat, jongkok, inventori).
             val defaults = OverlayFeature.defaultVisible
             p.edit()
                 .putStringSet(KEY_FEATURES, defaults.map { it.name }.toSet())

@@ -1,14 +1,18 @@
 package com.axel.launcher.feature.music
 
 import android.content.Context
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -23,6 +27,10 @@ import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.schabi.newpipe.extractor.exceptions.HttpResponseException
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * Satu lagu di playlist — SELALU dari YouTube Music (identitas = videoId).
@@ -42,6 +50,8 @@ data class MusicTrack(
 
 data class MusicUiState(
     val isPlaying: Boolean = false,
+    /** ExoPlayer sedang mengisi buffer (stream tersendat/awal lagu). */
+    val isBuffering: Boolean = false,
     val title: String? = null,
     val artist: String? = null,
     val positionMs: Long = 0,
@@ -65,6 +75,10 @@ data class MusicUiState(
  *   [YtMusicRepository.resolveAudio] di Dispatchers.IO, lalu diputar ExoPlayer
  *   dengan header Origin/Referer YouTube Music.
  * - Playlist, volume, dan posisi lagu terakhir disimpan di prefs "axel_music".
+ * - AudioAttributes media + handleAudioFocus=false: pemutar TIDAK ikut berhenti
+ *   sendiri saat game/OpenAL merebut fokus audio atau saat audio menjadi noisy.
+ * - Bila stream error (URL kedaluwarsa, jaringan putus), controller me-resolve
+ *   ulang URL baru dan melanjutkan dari posisi terakhir (maks 3 percobaan).
  * - Integrasi ini tidak resmi (bukan API resmi YouTube/YouTube Music): bisa
  *   berhenti kapan saja bila YouTube mengubah server, dan sebagian lagu
  *   (Premium/login/usia/wilayah) memang tidak bisa diputar tanpa akun.
@@ -92,8 +106,26 @@ class MusicPlayerController(context: Context) {
         .setReadTimeoutMs(30_000)
         .setAllowCrossProtocolRedirects(true)
 
+    private val audioAttributes = AudioAttributes.Builder()
+        .setUsage(C.USAGE_MEDIA)
+        .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+        .build()
+
+    // Buffer lebih kecil & cepat pulih agar stream tetap jalan di HP yang
+    // berat menjalankan Minecraft (buffer besar membuat jeda pemulihan panjang).
+    private val loadControl = DefaultLoadControl.Builder()
+        .setBufferDurationsMs(5_000, 15_000, 1_500, 3_000)
+        .setPrioritizeTimeOverSizeThresholds(true)
+        .setBackBuffer(0, false)
+        .build()
+
     private val player: ExoPlayer = ExoPlayer.Builder(appContext)
         .setMediaSourceFactory(DefaultMediaSourceFactory(httpDataSourceFactory))
+        .setLoadControl(loadControl)
+        // Jangan kelola audio focus sendiri: game (OpenAL) sering merebut fokus
+        // audio, dan ExoPlayer tidak boleh menjeda musik karenanya.
+        .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ false)
+        .setHandleAudioBecomingNoisy(false)
         .build()
 
     private val _state = MutableStateFlow(MusicUiState())
@@ -103,35 +135,59 @@ class MusicPlayerController(context: Context) {
     private var playGeneration: Long = 0L
     /** Nomor generasi pencarian: hasil pencarian lama dibuang. */
     private var searchGeneration: Long = 0L
+    /** True bila pengguna menginginkan lagu berjalan (bukan dijeda/dihentikan). */
+    private var playIntent: Boolean = false
+    /** Jumlah percobaan ulang berturut-turut untuk lagu yang gagal. */
+    private var retryCount: Int = 0
+    /** Job jeda sebelum mencoba ulang stream. */
+    private var retryJob: Job? = null
 
     @Volatile var duckOnGameLaunch: Boolean = true
 
     init {
-        val savedVolume = prefs.getFloat("volume", 0.8f).coerceIn(0f, 1f)
-        player.volume = savedVolume
+        val rawVolume = prefs.getFloat("volume", 0.8f)
+        val savedVolume = if (rawVolume.isFinite()) rawVolume.coerceIn(0f, 1f) else 0.8f
+        runCatching { player.volume = savedVolume }
         val savedTracks = loadTracks()
         _state.value = MusicUiState(volume = savedVolume, tracks = savedTracks)
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                _state.update { it.copy(isPlaying = isPlaying) }
-            }
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                when (playbackState) {
-                    Player.STATE_ENDED -> next()
-                    Player.STATE_READY -> _state.update {
-                        it.copy(durationMs = player.duration.coerceAtLeast(0L))
-                    }
-                }
-            }
-            override fun onPlayerError(error: PlaybackException) {
                 _state.update {
                     it.copy(
-                        isPlaying = false,
-                        error = "Failed to play YouTube Music stream: " +
-                            (error.localizedMessage ?: error.message ?: "unsupported format") +
-                            ". Press Play again — stream links can expire.",
+                        isPlaying = isPlaying,
+                        isBuffering = if (isPlaying) false else it.isBuffering,
                     )
                 }
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                when (playbackState) {
+                    Player.STATE_ENDED -> {
+                        _state.update { it.copy(isBuffering = false, isPlaying = false) }
+                        if (playIntent) next()
+                    }
+                    Player.STATE_READY -> {
+                        retryCount = 0
+                        _state.update {
+                            val dur = runCatching { player.duration }.getOrDefault(0L)
+                            it.copy(
+                                isBuffering = false,
+                                durationMs = if (dur > 0L) dur else it.durationMs,
+                            )
+                        }
+                    }
+                    Player.STATE_BUFFERING -> _state.update { it.copy(isBuffering = true) }
+                    Player.STATE_IDLE -> _state.update { it.copy(isBuffering = false) }
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                val detail = error.localizedMessage ?: error.message ?: "unsupported format"
+                logMusic("player error (" + error.errorCodeName + "): " + detail)
+                handleFailure(
+                    playGeneration,
+                    "Failed to play YouTube Music stream: " + detail,
+                )
             }
         })
         // Polling posisi ringan selama player aktif (500 ms).
@@ -140,13 +196,26 @@ class MusicPlayerController(context: Context) {
                 delay(500)
                 val s = _state.value
                 if (player.isPlaying || player.playbackState == Player.STATE_READY) {
-                    val pos = player.currentPosition.coerceAtLeast(0L)
-                    val dur = player.duration.takeIf { it > 0 } ?: s.durationMs
+                    val pos = runCatching { player.currentPosition }.getOrDefault(0L).coerceAtLeast(0L)
+                    val dur = runCatching { player.duration }.getOrDefault(0L)
+                        .takeIf { it > 0L } ?: s.durationMs
                     if (pos != s.positionMs || dur != s.durationMs) {
                         _state.update { it.copy(positionMs = pos, durationMs = dur) }
                     }
                 }
             }
+        }
+    }
+
+    private fun logMusic(message: String) {
+        runCatching {
+            val root = appContext.getExternalFilesDir(null) ?: appContext.filesDir
+            val dir = File(root, "logs")
+            if (!dir.exists()) dir.mkdirs()
+            val file = File(dir, "axel-music.log")
+            if (file.exists() && file.length() > 256L * 1024L) runCatching { file.delete() }
+            val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+            file.appendText("[" + stamp + "] " + message + "\n")
         }
     }
 
@@ -162,7 +231,7 @@ class MusicPlayerController(context: Context) {
         runCatching { prefs.edit().putString("playlist", json.encodeToString(tracks)).apply() }
     }
 
-    /** Pesan error jujur dalam bahasa Indonesia untuk kegagalan YouTube Music. */
+    /** Pesan error jujur dalam bahasa Inggris untuk kegagalan YouTube Music. */
     private fun friendlyError(t: Throwable): String {
         val name = t.javaClass.simpleName
         val msg = t.message.orEmpty()
@@ -267,11 +336,15 @@ class MusicPlayerController(context: Context) {
         }
         if (playing == index) {
             playGeneration++
-            player.stop()
+            retryJob?.cancel()
+            retryJob = null
+            playIntent = false
+            retryCount = 0
+            runCatching { player.stop() }
             _state.update {
                 it.copy(
-                    isPlaying = false, resolving = false, title = null, artist = null,
-                    positionMs = 0, durationMs = 0,
+                    isPlaying = false, isBuffering = false, resolving = false,
+                    title = null, artist = null, positionMs = 0, durationMs = 0,
                 )
             }
         }
@@ -279,12 +352,16 @@ class MusicPlayerController(context: Context) {
 
     fun clearPlaylist() {
         playGeneration++
-        player.stop()
+        retryJob?.cancel()
+        retryJob = null
+        playIntent = false
+        retryCount = 0
+        runCatching { player.stop() }
         saveTracks(emptyList())
         _state.update {
             it.copy(
-                tracks = emptyList(), currentIndex = -1, isPlaying = false, resolving = false,
-                title = null, artist = null, positionMs = 0, durationMs = 0,
+                tracks = emptyList(), currentIndex = -1, isPlaying = false, isBuffering = false,
+                resolving = false, title = null, artist = null, positionMs = 0, durationMs = 0,
             )
         }
     }
@@ -300,8 +377,17 @@ class MusicPlayerController(context: Context) {
             _state.update { it.copy(error = "This track has no YouTube Music videoId.") }
             return
         }
+        startPlayback(index, track, startAtMs = 0L, isRetry = false)
+    }
+
+    private fun startPlayback(index: Int, track: MusicTrack, startAtMs: Long, isRetry: Boolean) {
         val gen = ++playGeneration
-        player.stop()
+        retryJob?.cancel()
+        retryJob = null
+        if (!isRetry) retryCount = 0
+        playIntent = true
+        val resumeAt = startAtMs.coerceAtLeast(0L)
+        runCatching { player.stop() }
         _state.update {
             it.copy(
                 currentIndex = index,
@@ -309,8 +395,9 @@ class MusicPlayerController(context: Context) {
                 artist = track.artist.takeIf { a -> a.isNotBlank() },
                 resolving = true,
                 isPlaying = false,
-                positionMs = 0,
-                durationMs = track.durationMs,
+                isBuffering = false,
+                positionMs = resumeAt,
+                durationMs = track.durationMs.coerceAtLeast(0L),
                 error = null,
             )
         }
@@ -319,61 +406,117 @@ class MusicPlayerController(context: Context) {
                 withContext(Dispatchers.IO) { YtMusicRepository.resolveAudio(track) }
             }
             if (gen != playGeneration) return@launch
-            result.onSuccess { audio ->
-                if (gen != playGeneration) return@launch
-                runCatching {
-                    player.setMediaItem(
-                        MediaItem.Builder()
-                            .setUri(audio.url)
-                            .setMimeType(audio.mimeType)
-                            .build()
-                    )
-                    player.prepare()
-                    player.play()
-                }.onFailure { e ->
-                    _state.update {
-                        it.copy(
-                            resolving = false, isPlaying = false,
-                            error = "Failed to play YouTube Music stream: " + (e.message ?: "error"),
-                        )
-                    }
-                    return@launch
-                }
+            val audio = result.getOrNull()
+            if (audio == null) {
+                val e = result.exceptionOrNull() ?: IllegalStateException("unknown error")
+                val msg = friendlyError(e)
+                logMusic("resolve failed: " + msg)
+                handleFailure(gen, msg)
+                return@launch
+            }
+            val setup = runCatching {
+                player.setMediaItem(
+                    MediaItem.Builder()
+                        .setUri(audio.url)
+                        .setMimeType(audio.mimeType)
+                        .build()
+                )
+                player.prepare()
+                if (resumeAt > 0L) player.seekTo(resumeAt)
+                player.play()
+            }
+            if (gen != playGeneration) return@launch
+            setup.onSuccess {
                 _state.update {
                     it.copy(
                         resolving = false,
                         title = audio.title.ifBlank { track.title },
                         artist = audio.artist.ifBlank { track.artist }.ifBlank { null },
-                        durationMs = audio.durationMs.coerceAtLeast(0L),
-                        positionMs = 0,
+                        durationMs = audio.durationMs.takeIf { d -> d > 0L }
+                            ?: track.durationMs.coerceAtLeast(0L),
+                        positionMs = resumeAt,
                         error = null,
                     )
                 }
             }.onFailure { e ->
-                if (gen == playGeneration) {
-                    _state.update {
-                        it.copy(resolving = false, isPlaying = false, error = friendlyError(e))
-                    }
-                }
+                val msg = "Failed to play YouTube Music stream: " + (e.message ?: "error")
+                logMusic("prepare failed: " + msg)
+                handleFailure(gen, msg)
+            }
+        }
+    }
+
+    /**
+     * Tangani kegagalan stream untuk generasi [gen]: bila pengguna masih
+     * menginginkan lagu berjalan dan percobaan belum habis, resolve ulang URL
+     * baru lalu lanjutkan dari posisi terakhir; selain itu tampilkan error jujur.
+     */
+    private fun handleFailure(gen: Long, message: String) {
+        if (gen != playGeneration) return
+        val s = _state.value
+        val idx = s.currentIndex
+        val track = s.tracks.getOrNull(idx)
+        if (playIntent && track != null && track.videoId.isNotBlank() && retryCount < MAX_RETRIES) {
+            val attempt = retryCount + 1
+            retryCount = attempt
+            val resumeAt = s.positionMs.coerceAtLeast(0L)
+            logMusic("retry " + attempt + "/" + MAX_RETRIES + " at " + resumeAt + "ms: " + message)
+            runCatching { player.stop() }
+            _state.update {
+                it.copy(
+                    isPlaying = false,
+                    isBuffering = false,
+                    resolving = true,
+                    error = null,
+                )
+            }
+            retryJob?.cancel()
+            retryJob = scope.launch {
+                delay(1500L * attempt)
+                retryJob = null
+                if (gen != playGeneration || !playIntent) return@launch
+                startPlayback(idx, track, resumeAt, isRetry = true)
+            }
+        } else {
+            playIntent = false
+            retryJob?.cancel()
+            retryJob = null
+            logMusic("giving up: " + message)
+            val shown = if (retryCount > 0) message + " (retried " + retryCount + " times)" else message
+            _state.update {
+                it.copy(
+                    isPlaying = false,
+                    isBuffering = false,
+                    resolving = false,
+                    error = shown,
+                )
             }
         }
     }
 
     fun pause() {
-        player.pause()
-        _state.update { it.copy(isPlaying = false) }
+        playIntent = false
+        retryJob?.cancel()
+        retryJob = null
+        runCatching { player.pause() }
+        _state.update { it.copy(isPlaying = false, isBuffering = false) }
     }
 
     /** Hentikan pemutaran (bukan sekadar jeda): stream dihentikan dan posisi kembali ke awal. */
     fun stop() {
         playGeneration++
-        player.stop()
+        retryJob?.cancel()
+        retryJob = null
+        playIntent = false
+        retryCount = 0
+        runCatching { player.stop() }
         _state.update {
             it.copy(
                 isPlaying = false,
+                isBuffering = false,
                 resolving = false,
                 positionMs = 0,
-                durationMs = it.tracks.getOrNull(it.currentIndex)?.durationMs ?: 0,
+                durationMs = it.tracks.getOrNull(it.currentIndex)?.durationMs?.coerceAtLeast(0L) ?: 0,
                 error = null,
             )
         }
@@ -382,16 +525,25 @@ class MusicPlayerController(context: Context) {
     fun resume() {
         val s = _state.value
         if (s.resolving) return
+        if (s.tracks.isEmpty()) {
+            _state.update { it.copy(error = "Playlist is empty. Search and add a song first.") }
+            return
+        }
+        playIntent = true
         if (player.playbackState == Player.STATE_IDLE) {
-            val idx = s.currentIndex.takeIf { it >= 0 } ?: 0
+            val idx = s.currentIndex.takeIf { it in s.tracks.indices } ?: 0
             playIndex(idx)
         } else {
-            player.play()
-            _state.update { it.copy(isPlaying = true) }
+            retryCount = 0
+            val ok = runCatching { player.play() }.isSuccess
+            _state.update { it.copy(isPlaying = ok, error = null) }
         }
     }
 
-    fun toggle() = if (player.isPlaying) pause() else resume()
+    fun toggle() {
+        if (_state.value.resolving) return
+        if (playIntent) pause() else resume()
+    }
 
     fun next() {
         val tracks = _state.value.tracks
@@ -404,8 +556,9 @@ class MusicPlayerController(context: Context) {
         val tracks = _state.value.tracks
         if (tracks.isEmpty()) return
         // Bila sudah lewat 3 detik, kembali ke awal lagu ini (perilaku umum player).
-        if (player.currentPosition > 3000) {
-            player.seekTo(0)
+        val pos = runCatching { player.currentPosition }.getOrDefault(0L)
+        if (pos > 3000) {
+            runCatching { player.seekTo(0) }
             _state.update { it.copy(positionMs = 0) }
             return
         }
@@ -421,8 +574,9 @@ class MusicPlayerController(context: Context) {
     }
 
     fun setVolume(v: Float) {
+        if (!v.isFinite()) return
         val clamped = v.coerceIn(0f, 1f)
-        player.volume = clamped
+        runCatching { player.volume = clamped }
         prefs.edit().putFloat("volume", clamped).apply()
         _state.update { it.copy(volume = clamped) }
     }
@@ -430,7 +584,8 @@ class MusicPlayerController(context: Context) {
     /** Dipanggil saat game diluncurkan/dihentikan. */
     fun onGameStateChanged(running: Boolean) {
         if (!duckOnGameLaunch) return
-        player.volume = if (running) 0.2f else _state.value.volume
+        val v = _state.value.volume
+        runCatching { player.volume = if (running) 0.2f else v }
     }
 
     fun clearError() = _state.update { it.copy(error = null) }
@@ -438,7 +593,14 @@ class MusicPlayerController(context: Context) {
     fun release() {
         playGeneration++
         searchGeneration++
+        playIntent = false
+        retryJob?.cancel()
+        retryJob = null
         scope.cancel()
-        player.release()
+        runCatching { player.release() }
+    }
+
+    private companion object {
+        const val MAX_RETRIES = 3
     }
 }

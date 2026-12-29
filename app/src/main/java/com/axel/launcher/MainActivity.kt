@@ -1163,19 +1163,29 @@ private fun MusicPanel(controller: MusicPlayerController) {
                         Text("Fetching audio stream from YouTube Music…", style = MaterialTheme.typography.labelSmall)
                     }
                 }
-                val durSec = (state.durationMs / 1000f).coerceAtLeast(0f)
+                if (state.isBuffering && !state.resolving) {
+                    Spacer(Modifier.height(4.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Buffering…", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+                val safePosMs = state.positionMs.coerceAtLeast(0L)
+                val safeDurMs = state.durationMs.coerceAtLeast(0L)
+                val durSec = (safeDurMs / 1000f).coerceAtLeast(0f)
                 val maxDur = if (durSec > 0f) durSec else 1f
                 Slider(
-                    value = (state.positionMs / 1000f).coerceIn(0f, maxDur),
+                    value = (safePosMs / 1000f).coerceIn(0f, maxDur),
                     onValueChange = { v -> controller.seekTo((v * 1000f).toLong()) },
                     valueRange = 0f..maxDur,
-                    enabled = state.durationMs > 0,
+                    enabled = safeDurMs > 0,
                 )
                 Row(Modifier.fillMaxWidth()) {
-                    Text(formatMs(state.positionMs), style = MaterialTheme.typography.labelSmall,
+                    Text(formatMs(safePosMs), style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.weight(1f))
-                    Text(formatMs(state.durationMs), style = MaterialTheme.typography.labelSmall,
+                    Text(formatMs(safeDurMs), style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Spacer(Modifier.height(4.dp))
@@ -1189,10 +1199,11 @@ private fun MusicPanel(controller: MusicPlayerController) {
                         onClick = { controller.toggle() },
                         enabled = state.tracks.isNotEmpty() && !state.resolving,
                     ) {
+                        val active = state.isPlaying || state.isBuffering
                         if (state.resolving) Text("Loading…")
                         else IconLabel(
-                            if (state.isPlaying) MinimalIconKind.PAUSE else MinimalIconKind.PLAY,
-                            if (state.isPlaying) "Pause" else "Play",
+                            if (active) MinimalIconKind.PAUSE else MinimalIconKind.PLAY,
+                            if (active) "Pause" else "Play",
                             tint = MaterialTheme.colorScheme.onPrimary,
                         )
                     }
@@ -1203,13 +1214,14 @@ private fun MusicPanel(controller: MusicPlayerController) {
                     ) { MinimalIcon(MinimalIconKind.NEXT, Modifier.size(16.dp), MaterialTheme.colorScheme.onSurface) }
                     Spacer(Modifier.width(10.dp))
                     Text("Vol", style = MaterialTheme.typography.labelSmall)
+                    val safeVolume = if (state.volume.isFinite()) state.volume.coerceIn(0f, 1f) else 0.8f
                     Slider(
-                        value = state.volume,
-                        onValueChange = { controller.setVolume(it) },
+                        value = safeVolume,
+                        onValueChange = { v -> if (v.isFinite()) controller.setVolume(v) },
                         valueRange = 0f..1f,
                         modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
                     )
-                    Text("${(state.volume * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
+                    Text("${(safeVolume * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
                 }
             }
         }

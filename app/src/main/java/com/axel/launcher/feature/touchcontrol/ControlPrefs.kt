@@ -119,7 +119,7 @@ object ControlPrefs {
         if (!p.contains(KEY_MUSIC_X) || !p.contains(KEY_MUSIC_Y)) return null
         val x = p.getFloat(KEY_MUSIC_X, Float.NaN)
         val y = p.getFloat(KEY_MUSIC_Y, Float.NaN)
-        if (x.isNaN() || y.isNaN()) return null
+        if (!x.isFinite() || !y.isFinite()) return null
         return x.coerceIn(0f, 1f) to y.coerceIn(0f, 1f)
     }
 

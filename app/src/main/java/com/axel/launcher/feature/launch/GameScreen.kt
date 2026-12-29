@@ -31,6 +31,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
@@ -311,7 +312,7 @@ private fun GameScreenBody(
                         NativeBridge.sendInput(NativeBridge.InputEvent.TOUCH_MOVE, nx, ny, 0f)
                     }
                     awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val down = awaitFirstDown(requireUnconsumed = true)
                         if (!CallbackBridge.isCursorGrabbed()) {
                             // Mode menu/GUI: kursor ke titik sentuh lalu tombol
                             // kiri ditekan; geser jari menggerakkan kursor;
@@ -654,16 +655,19 @@ private fun InGameMusicControls(
     var pillPos by remember { mutableStateOf(ControlPrefs.loadMusicPillPosition(context)) }
     var pillSize by remember { mutableStateOf(IntSize.Zero) }
     val density = LocalDensity.current
+    val keyboardController = LocalSoftwareKeyboardController.current
 
     BoxWithConstraints(modifier.fillMaxSize()) {
         val screenW = constraints.maxWidth.coerceAtLeast(1).toFloat()
         val screenH = constraints.maxHeight.coerceAtLeast(1).toFloat()
         val pillW = pillSize.width.coerceAtLeast(1).toFloat()
         val pillH = pillSize.height.coerceAtLeast(1).toFloat()
-        val centerX = ((pillPos?.first ?: 0.93f) * screenW).coerceIn(
+        val pillFx = pillPos?.first?.takeIf { it.isFinite() } ?: 0.93f
+        val pillFy = pillPos?.second?.takeIf { it.isFinite() } ?: 0.06f
+        val centerX = (pillFx * screenW).coerceIn(
             pillW / 2f, (screenW - pillW / 2f).coerceAtLeast(pillW / 2f),
         )
-        val centerY = ((pillPos?.second ?: 0.06f) * screenH).coerceIn(
+        val centerY = (pillFy * screenH).coerceIn(
             pillH / 2f, (screenH - pillH / 2f).coerceAtLeast(pillH / 2f),
         )
         val marginPx = with(density) { 4.dp.toPx() }
@@ -682,10 +686,10 @@ private fun InGameMusicControls(
                     .pointerInput(screenW, screenH) {
                         val slop = viewConfiguration.touchSlop
                         awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val down = awaitFirstDown(requireUnconsumed = true)
                             down.consume()
-                            val startX = (pillPos?.first ?: 0.93f) * screenW
-                            val startY = (pillPos?.second ?: 0.06f) * screenH
+                            val startX = (pillPos?.first?.takeIf { it.isFinite() } ?: 0.93f) * screenW
+                            val startY = (pillPos?.second?.takeIf { it.isFinite() } ?: 0.06f) * screenH
                             var dragging = false
                             var totalX = 0f
                             var totalY = 0f
@@ -714,7 +718,8 @@ private fun InGameMusicControls(
                                 }
                             }
                             if (dragging) {
-                                pillPos?.let { ControlPrefs.saveMusicPillPosition(context, it.first, it.second) }
+                                pillPos?.takeIf { p -> p.first.isFinite() && p.second.isFinite() }
+                                    ?.let { ControlPrefs.saveMusicPillPosition(context, it.first, it.second) }
                             } else {
                                 expanded = true
                             }
@@ -741,7 +746,19 @@ private fun InGameMusicControls(
             Card(
                 Modifier
                     .offset { IntOffset(cardX.roundToInt(), cardY.roundToInt()) }
-                    .width(340.dp).heightIn(max = 330.dp),
+                    .width(340.dp).heightIn(max = 330.dp)
+                    // Setelah anak-anak panel (tombol/slider/scroll) memproses Main pass,
+                    // telan sisa sentuhan agar tidak bocor ke overlay/kamera/game di belakang.
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                event.changes.forEach { change ->
+                                    if (!change.isConsumed) change.consume()
+                                }
+                            }
+                        }
+                    },
                 shape = RoundedCornerShape(14.dp),
                 colors = CardDefaults.cardColors(containerColor = Color.Black.copy(alpha = 0.84f)),
             ) {
@@ -759,7 +776,10 @@ private fun InGameMusicControls(
                             maxLines = 1,
                             modifier = Modifier.weight(1f),
                         )
-                        TextButton(onClick = { expanded = false }) { Text("Close", color = Color.White) }
+                        TextButton(onClick = {
+                            keyboardController?.hide()
+                            expanded = false
+                        }) { Text("Close", color = Color.White) }
                     }
                     state.artist?.let { artist ->
                         Text(
@@ -783,23 +803,39 @@ private fun InGameMusicControls(
                             )
                         }
                     }
-                    val durSec = (state.durationMs / 1000f).coerceAtLeast(0f)
+                    if (state.isBuffering && !state.resolving) {
+                        Spacer(Modifier.height(4.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(
+                                Modifier.size(14.dp), strokeWidth = 2.dp, color = Color.White,
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                "Buffering…",
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
+                    }
+                    val safePosMs = state.positionMs.coerceAtLeast(0L)
+                    val safeDurMs = state.durationMs.coerceAtLeast(0L)
+                    val durSec = (safeDurMs / 1000f).coerceAtLeast(0f)
                     val maxDur = if (durSec > 0f) durSec else 1f
                     Slider(
-                        value = (state.positionMs / 1000f).coerceIn(0f, maxDur),
+                        value = (safePosMs / 1000f).coerceIn(0f, maxDur),
                         onValueChange = { v -> controller.seekTo((v * 1000f).toLong()) },
                         valueRange = 0f..maxDur,
                         enabled = state.durationMs > 0 && !state.resolving,
                     )
                     Row(Modifier.fillMaxWidth()) {
                         Text(
-                            formatMusicMs(state.positionMs),
+                            formatMusicMs(safePosMs),
                             color = Color.White.copy(alpha = 0.75f),
                             style = MaterialTheme.typography.labelSmall,
                         )
                         Spacer(Modifier.weight(1f))
                         Text(
-                            formatMusicMs(state.durationMs),
+                            formatMusicMs(safeDurMs),
                             color = Color.White.copy(alpha = 0.75f),
                             style = MaterialTheme.typography.labelSmall,
                         )
@@ -818,7 +854,12 @@ private fun InGameMusicControls(
                             onClick = { controller.toggle() },
                             enabled = hasTracks && !state.resolving,
                             contentPadding = compact,
-                        ) { MinimalIcon(if (state.isPlaying) MinimalIconKind.PAUSE else MinimalIconKind.PLAY, Modifier.size(16.dp)) }
+                        ) {
+                            MinimalIcon(
+                                if (state.isPlaying || state.isBuffering) MinimalIconKind.PAUSE else MinimalIconKind.PLAY,
+                                Modifier.size(16.dp),
+                            )
+                        }
                         Spacer(Modifier.width(4.dp))
                         OutlinedButton(
                             onClick = { controller.next() },
@@ -828,21 +869,22 @@ private fun InGameMusicControls(
                         Spacer(Modifier.width(4.dp))
                         OutlinedButton(
                             onClick = { controller.stop() },
-                            enabled = state.isPlaying || state.resolving || state.positionMs > 0,
+                            enabled = state.isPlaying || state.isBuffering || state.resolving || state.positionMs > 0,
                             contentPadding = compact,
                         ) { MinimalIcon(MinimalIconKind.STOP, Modifier.size(16.dp), MaterialTheme.colorScheme.onSurface) }
                     }
                     Spacer(Modifier.height(4.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Vol", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                        val safeVolume = if (state.volume.isFinite()) state.volume.coerceIn(0f, 1f) else 0.8f
                         Slider(
-                            value = state.volume,
-                            onValueChange = { controller.setVolume(it) },
+                            value = safeVolume,
+                            onValueChange = { v -> if (v.isFinite()) controller.setVolume(v) },
                             valueRange = 0f..1f,
                             modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
                         )
                         Text(
-                            (state.volume * 100).toInt().toString() + "%",
+                            (safeVolume * 100).roundToInt().toString() + "%",
                             color = Color.White,
                             style = MaterialTheme.typography.labelSmall,
                         )

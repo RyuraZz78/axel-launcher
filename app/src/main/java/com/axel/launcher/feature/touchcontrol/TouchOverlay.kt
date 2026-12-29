@@ -215,7 +215,7 @@ private fun OverlayButton(
             val halfW = (availWpx / 2f).coerceAtLeast(1f)
             val halfH = (availHpx / 2f).coerceAtLeast(1f)
             awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = false)
+                val down = awaitFirstDown(requireUnconsumed = true)
                 down.consume()
                 currentOnDragStart()
                 var last = down.position
@@ -239,7 +239,7 @@ private fun OverlayButton(
         // Joystick/d-pad: arah dihitung dari posisi jari relatif pusat tombol.
         Modifier.pointerInput(feature, dragMode) {
             awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = false)
+                val down = awaitFirstDown(requireUnconsumed = true)
                 down.consume()
                 val w = size.width.toFloat().coerceAtLeast(1f)
                 val h = size.height.toFloat().coerceAtLeast(1f)
@@ -287,7 +287,7 @@ private fun OverlayButton(
         // tombol tetap ditekan — memudahkan aim/mining dengan satu jari.
         Modifier.pointerInput(feature, dragMode) {
             awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = false)
+                val down = awaitFirstDown(requireUnconsumed = true)
                 down.consume()
                 pressed = true
                 currentOnPressed(true)
@@ -606,7 +606,7 @@ private fun CustomOverlayButton(
             val halfW = (availWpx / 2f).coerceAtLeast(1f)
             val halfH = (availHpx / 2f).coerceAtLeast(1f)
             awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = false)
+                val down = awaitFirstDown(requireUnconsumed = true)
                 down.consume()
                 currentOnDragStart()
                 var last = down.position
@@ -630,7 +630,7 @@ private fun CustomOverlayButton(
         // Tombol kustom juga bisa digeser untuk memutar kamera sambil ditekan.
         Modifier.pointerInput(button.id, dragMode) {
             awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = false)
+                val down = awaitFirstDown(requireUnconsumed = true)
                 down.consume()
                 pressed = true
                 currentOnPressed(true)

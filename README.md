@@ -229,6 +229,13 @@ Ini bagian terpenting — jangan lewati sebelum menulis kode launch.
 ## 0.9.28 — Fix import MojangClient di panel Mainkan
 - Menambahkan import `MojangClient` yang hilang di `GameLaunchPanel.kt` (penyebab gagal kompilasi CI 0.9.27). Audit statis internal: import, tanda tangan fungsi, simbol JNI, dan keseimbangan kurung semua diverifikasi.
 
+## 0.9.69 — Fix musik in-game: tidak jeda sendiri & sentuhan panel tidak bocor
+- **Musik tidak jeda sendiri**: `MusicPlayerController` kini memakai `AudioAttributes` media (`USAGE_MEDIA`/`AUDIO_CONTENT_TYPE_MUSIC`) dengan `handleAudioFocus=false` dan `handleAudioBecomingNoisy=false`, jadi ExoPlayer tidak berhenti saat game/OpenAL mengambil alih fokus audio atau saat audio terganggu. Buffer ExoPlayer diatur lebih kecil (5–15 dtk) agar cepat pulih saat HP sibuk menjalankan Minecraft.
+- **Auto-pulih stream**: bila stream gagal (URL YouTube kedaluwarsa/jaringan putus), controller me-resolve ulang URL baru dan melanjutkan dari posisi terakhir (maksimal 3 percobaan dengan jeda), bukan langsung berhenti; error dicatat ke `logs/axel-music.log`. Status buffering ditampilkan ("Buffering…") dan tombol putar/jeda tetap bisa menjeda saat buffering.
+- **Panel musik menelan sentuhan**: tombol musik dan panel pencarian/volume tidak lagi meneruskan sentuhan ke overlay kontrol, kamera, atau GUI Minecraft di belakangnya; gesture overlay & kamera kini mensyaratkan event belum dikonsumsi (`requireUnconsumed = true`). Keyboard pencarian ditutup saat panel ditutup.
+- **Mitigasi force close**: `android:largeHeap="true"` di manifest (NewPipeExtractor + ExoPlayer berbagi heap dengan launcher), volume/posisi tombol musik disanitasi agar nilai NaN/tak terhingga tidak membuat crash, dan uncaught exception Java/Kotlin dicatat ke `<storageRoot>/logs/axel-java-crash.txt` sebelum crash diteruskan ke handler sistem.
+- Catatan jujur: akar force close di perangkat belum terkonfirmasi (belum ada log dari HP); perubahan ini perbaikan nyata + mitigasi. Kirim `logs/axel-java-crash.txt` / `logs/axel-music.log` bila masih terjadi. Lolos cek statis; kompilasi lewat GitHub Actions dan pengujian di HP tetap diperlukan.
+
 ## 0.9.68 — Tombol Keyboard default yang tetap tampil di menu
 - Tombol kontrol **Keyboard** ditambahkan ke kontrol default (baris atas, di antara Debug F3 dan Perspective F5, ikon keyboard). Menekannya membuka/menutup keyboard virtual Android; tombol menyala saat keyboard aktif.
 - Tombol Keyboard **tetap tampil di menu** Minecraft (bukan hanya in-game) sehingga kolom teks seperti Create New World, Edit Server, atau pencarian bisa diisi; di dalam game tetap mengikuti daftar fitur yang aktif.

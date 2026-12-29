@@ -73,6 +73,7 @@ class AxelApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        installCrashLogger()
         // Context untuk kelas stub Pojav (ExitActivity.showExitMessage dipanggil
         // libpojavexec.so saat JVM berhenti dengan kode != 0).
         ExitActivity.init(applicationContext)
@@ -175,6 +176,34 @@ class AxelApplication : Application() {
             if (allOk) {
                 // Hapus sumber hanya bila seluruh file sudah ada di tujuan.
                 src.deleteRecursively()
+            }
+        }
+    }
+
+    /**
+     * Catat uncaught exception Java/Kotlin ke <storageRoot>/logs/axel-java-crash.txt
+     * (termasuk stack trace) sebelum diteruskan ke handler bawaan, supaya
+     * force close saat bermain/musik bisa didiagnosis. Crash tidak ditelan.
+     */
+    private fun installCrashLogger() {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            runCatching {
+                val root = getExternalFilesDir(null) ?: filesDir
+                val dir = File(root, "logs")
+                if (!dir.exists()) dir.mkdirs()
+                val file = File(dir, "axel-java-crash.txt")
+                if (file.exists() && file.length() > 256L * 1024L) runCatching { file.delete() }
+                val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US)
+                    .format(java.util.Date())
+                val sw = java.io.StringWriter()
+                error.printStackTrace(java.io.PrintWriter(sw))
+                file.appendText("=== " + stamp + " thread=" + thread.name + " ===\n" + sw.toString() + "\n")
+            }
+            if (previous != null) {
+                previous.uncaughtException(thread, error)
+            } else {
+                android.os.Process.killProcess(android.os.Process.myPid())
             }
         }
     }

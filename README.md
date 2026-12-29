@@ -229,6 +229,11 @@ Ini bagian terpenting — jangan lewati sebelum menulis kode launch.
 ## 0.9.28 — Fix import MojangClient di panel Mainkan
 - Menambahkan import `MojangClient` yang hilang di `GameLaunchPanel.kt` (penyebab gagal kompilasi CI 0.9.27). Audit statis internal: import, tanda tangan fungsi, simbol JNI, dan keseimbangan kurung semua diverifikasi.
 
+## 0.9.71 — Audit menyeluruh + perbaikan kecil akun & skin
+- Audit statis seluruh kode (46 file Kotlin/Java/C++): keseimbangan kurung/string, validitas 7 XML, referensi manifest/network_security_config/resource, kecocokan simbol JNI dan konstanta InputEvent 1–9, env AXEL_*, import internal, serta pemakaian readBytes/runBlocking/TODO/Thread.sleep. Tidak ada pelanggaran konvensi yang tersisa.
+- Fix skin pemain bernama "Steve": AccountSkinLoader tidak lagi langsung memakai skin bawaan untuk nama Steve bila akun punya URL skin atau login Ely.by; hanya nama kosong atau Steve tanpa skinUrl yang memakai skin bawaan.
+- Fix migrasi akun: penyimpanan akun lama (axel_ms_account, axel_ely_account, axel_player) dibersihkan setelah migrasi sukses agar token tidak tersimpan ganda atau muncul kembali bila JSON baru rusak.
+- Fix avatar setelah refresh: refresh akun saat aplikasi dibuka selalu memicu pemuatan ulang skin di launcher walau data token/profil tidak berubah, dan import lama yang tidak terpakai di MainActivity dibersihkan.
 ## 0.9.70 — Sistem multi-akun (Microsoft / Ely.by / offline) + perbaikan skin
 - **Manajer akun ala PrismLauncher/Pojav**: tombol akun membuka daftar semua akun tersimpan (Microsoft, Ely.by, offline) dengan penanda akun aktif. Akun bisa dipilih untuk peluncuran (Use), di-refresh profil/skin-nya (Refresh skin), atau dihapus (Remove). Menambah akun baru tidak lagi menimpa akun lama; akun baru langsung jadi akun aktif.
 - **Tambah akun Microsoft** memakai device code OAuth2 v2 (kode + tombol Copy/Open browser, polling otomatis), **Ely.by** memakai authserver.ely.by dengan dukungan kode 2FA (password tidak pernah disimpan), dan **offline** memakai nama bebas dengan UUID offline deterministik OfflinePlayer:<nama>. Akun lama yang sudah login dimigrasikan otomatis ke penyimpanan baru (axel_accounts).

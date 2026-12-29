@@ -101,7 +101,10 @@ object AccountSkinLoader {
         forceRefresh: Boolean = false,
     ): Bitmap? = withContext(Dispatchers.IO) {
         val name = playerName.trim()
-        if (name.isEmpty() || name.equals("Steve", ignoreCase = true)) {
+        if (name.isEmpty()) return@withContext defaultSteve(context)
+        // Tanpa URL skin dan bukan akun Ely.by ("Steve" offline/wizard) langsung pakai
+        // skin bawaan; pemain asli bernama Steve dengan skinUrl tetap diunduh skinnya.
+        if (name.equals("Steve", ignoreCase = true) && skinUrl == null && !preferElyBy) {
             return@withContext defaultSteve(context)
         }
         val dir = File(context.filesDir, "skins").apply { mkdirs() }

@@ -49,9 +49,7 @@ import com.axel.launcher.feature.account.AccountRecord
 import com.axel.launcher.feature.account.AccountSkinLoader
 import com.axel.launcher.feature.account.AccountStore
 import com.axel.launcher.feature.account.ElyAccount
-import com.axel.launcher.feature.account.ElyAccountStore
 import com.axel.launcher.feature.account.MicrosoftAccount
-import com.axel.launcher.feature.account.MicrosoftAccountStore
 import com.axel.launcher.feature.account.MicrosoftAuth
 import com.axel.launcher.feature.account.MicrosoftLoginDialog
 import com.axel.launcher.feature.background.BackgroundSource
@@ -240,13 +238,17 @@ private fun AxelAppRoot(app: AxelApplication) {
         }
         val updated = runCatching { AccountManager.refreshAccount(context, acct) }.getOrNull()
             ?: return@LaunchedEffect
-        if (updated.username != acct.username || updated.uuid != acct.uuid ||
+        val changed = updated.username != acct.username || updated.uuid != acct.uuid ||
             updated.accessToken != acct.accessToken || updated.refreshToken != acct.refreshToken ||
             updated.expiresAt != acct.expiresAt || updated.skinUrl != acct.skinUrl ||
             updated.clientToken != acct.clientToken
-        ) {
+        if (changed) {
             val (list, activeId) = AccountStore.upsert(context, updated, makeActive = false)
             persistAccounts(list, activeId)
+        } else {
+            // Data token/profil sama, tetapi AccountManager.refreshAccount sudah
+            // membersihkan cache skin: paksa avatar memuat ulang skin terbaru.
+            skinRevision += 1
         }
     }
 

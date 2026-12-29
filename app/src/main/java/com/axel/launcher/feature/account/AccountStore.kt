@@ -117,8 +117,22 @@ object AccountStore {
             }
         }
         val migrated = migrateLegacy(context)
-        if (migrated.isNotEmpty()) saveAccounts(context, migrated, migrated.first().id)
+        if (migrated.isNotEmpty()) {
+            saveAccounts(context, migrated, migrated.first().id)
+            // Token lama tidak disimpan ganda dan tidak bisa "hidup lagi" bila
+            // JSON akun baru rusak di kemudian hari.
+            clearLegacy(context)
+        }
         return migrated
+    }
+
+    private fun clearLegacy(context: Context) {
+        runCatching { MicrosoftAccountStore.clear(context) }
+        runCatching { ElyAccountStore.clear(context) }
+        runCatching {
+            context.getSharedPreferences("axel_player", Context.MODE_PRIVATE).edit()
+                .remove("name").apply()
+        }
     }
 
     private fun migrateLegacy(context: Context): List<AccountRecord> {

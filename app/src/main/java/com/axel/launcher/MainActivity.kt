@@ -44,7 +44,10 @@ import com.axel.launcher.core.theme.BackgroundPaletteReader
 import com.axel.launcher.core.theme.DynamicColorExtractor
 import com.axel.launcher.core.theme.ExtractedPalette
 import com.axel.launcher.feature.about.AboutPanel
+import com.axel.launcher.feature.account.AccountManager
+import com.axel.launcher.feature.account.AccountRecord
 import com.axel.launcher.feature.account.AccountSkinLoader
+import com.axel.launcher.feature.account.AccountStore
 import com.axel.launcher.feature.account.ElyAccount
 import com.axel.launcher.feature.account.ElyAccountStore
 import com.axel.launcher.feature.account.MicrosoftAccount
@@ -186,24 +189,66 @@ private fun AxelAppRoot(app: AxelApplication) {
     val context = LocalContext.current
     val bgSource = app.backgroundSettings.source
 
-    // Nama player (login offline) — disimpan lokal, tanpa server.
-    val playerPrefs = remember { context.getSharedPreferences("axel_player", Context.MODE_PRIVATE) }
-    var playerName by remember { mutableStateOf(playerPrefs.getString("name", "Steve") ?: "Steve") }
+    // Multi-akun ala PrismLauncher/Pojav: daftar akun tersimpan + id aktif
+    // (prefs axel_accounts). Migrasi sekali jalan dari penyimpanan akun lama.
+    val initialAccounts = remember { AccountStore.loadAccounts(context) }
+    val initialActiveId = remember {
+        val saved = AccountStore.loadActiveId(context)
+        if (saved != null && initialAccounts.any { it.id == saved }) saved else initialAccounts.firstOrNull()?.id
+    }
+    var accounts by remember { mutableStateOf(initialAccounts) }
+    var activeAccountId by remember { mutableStateOf(initialActiveId) }
+    // Dinaikkan setiap skin akun perlu dipaksa muat ulang (login/ganti/refresh).
+    var skinRevision by remember { mutableIntStateOf(0) }
     var showLoginDialog by remember { mutableStateOf(false) }
-    // Akun Microsoft (online) — bila null, launcher memakai akun Ely.by atau offline.
-    var msAccount by remember { mutableStateOf(MicrosoftAccountStore.load(context)) }
-    // Akun Ely.by (online, authserver.ely.by). Hanya satu akun online yang aktif.
-    var elyAccount by remember { mutableStateOf(ElyAccountStore.load(context)) }
+    val activeAccount: AccountRecord? = accounts.firstOrNull { it.id == activeAccountId }
+        ?: accounts.firstOrNull()
+    val msAccount: MicrosoftAccount? = activeAccount?.toMicrosoft()
+    val elyAccount: ElyAccount? = activeAccount?.toEly()
+    val displayName = activeAccount?.username ?: "Steve"
+
+    fun persistAccounts(list: List<AccountRecord>, activeId: String?) {
+        accounts = list
+        activeAccountId = activeId
+        AccountStore.saveAccounts(context, list, activeId)
+        skinRevision += 1
+    }
+    fun upsertAccount(record: AccountRecord, makeActive: Boolean) {
+        val (list, activeId) = AccountStore.upsert(context, record, makeActive)
+        persistAccounts(list, activeId)
+    }
+    fun selectAccount(record: AccountRecord) {
+        val (list, activeId) = AccountStore.setActive(context, record.id)
+        AccountSkinLoader.clearCache(context, record.username)
+        persistAccounts(list, activeId)
+    }
+    fun removeAccount(record: AccountRecord) {
+        val (list, activeId) = AccountStore.remove(context, record.id)
+        AccountSkinLoader.clearCache(context, record.username)
+        persistAccounts(list, activeId)
+    }
+
+    // Saat aplikasi dibuka: perbarui akun aktif di latar belakang (refresh token
+    // Microsoft/Ely.by + ambil profil/skin terbaru). Gagal jaringan tidak
+    // menghapus akun; akun tetap dipakai apa adanya.
     LaunchedEffect(Unit) {
-        val acct = msAccount ?: return@LaunchedEffect
-        if (acct.isExpired) {
-            runCatching { MicrosoftAuth.refresh(acct) }.onSuccess {
-                msAccount = it
-                MicrosoftAccountStore.save(context, it)
-            }
+        val acct = activeAccount ?: return@LaunchedEffect
+        if (acct.isOffline) {
+            AccountSkinLoader.clearCache(context, acct.username)
+            skinRevision += 1
+            return@LaunchedEffect
+        }
+        val updated = runCatching { AccountManager.refreshAccount(context, acct) }.getOrNull()
+            ?: return@LaunchedEffect
+        if (updated.username != acct.username || updated.uuid != acct.uuid ||
+            updated.accessToken != acct.accessToken || updated.refreshToken != acct.refreshToken ||
+            updated.expiresAt != acct.expiresAt || updated.skinUrl != acct.skinUrl ||
+            updated.clientToken != acct.clientToken
+        ) {
+            val (list, activeId) = AccountStore.upsert(context, updated, makeActive = false)
+            persistAccounts(list, activeId)
         }
     }
-    val displayName = msAccount?.username ?: elyAccount?.username ?: playerName
 
     // Kontrol sentuh & pengaturan peluncuran: state global agar perubahan di
     // Setting langsung dipakai saat game dimulai (resolusi, FPS, renderer, overlay).
@@ -389,18 +434,15 @@ private fun AxelAppRoot(app: AxelApplication) {
                     ) {
                         PlayerSkin(
                             playerName = displayName,
-                            skinUrl = msAccount?.skinUrl ?: elyAccount?.skinUrl,
-                            preferElyBy = msAccount == null && elyAccount != null,
-                            accountKey = msAccount?.uuid ?: elyAccount?.uuid,
+                            skinUrl = activeAccount?.resolvedSkinUrl,
+                            preferElyBy = activeAccount?.isElyBy == true,
+                            accountKey = activeAccount?.id,
+                            refreshKey = skinRevision,
                         )
                         Spacer(Modifier.height(10.dp))
                         Text(displayName, style = MaterialTheme.typography.titleMedium)
                         Text(
-                            when {
-                                msAccount != null -> "Microsoft account"
-                                elyAccount != null -> "Ely.by account"
-                                else -> "Offline account"
-                            },
+                            activeAccount?.let { it.typeLabel + " account" } ?: "Offline account",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -481,10 +523,12 @@ private fun AxelAppRoot(app: AxelApplication) {
                                         username = displayName,
                                         msAccount = msAccount,
                                         onAccountUpdated = { updated ->
-                                            msAccount = updated
-                                            MicrosoftAccountStore.save(context, updated)
+                                            upsertAccount(AccountRecord.fromMicrosoft(updated), makeActive = false)
                                         },
                                         elyAccount = elyAccount,
+                                        onElyAccountUpdated = { updated ->
+                                            upsertAccount(AccountRecord.fromEly(updated), makeActive = false)
+                                        },
                                         controlTheme = overlayTheme,
                                         controlFeatures = overlayFeatures,
                                         controlCustomButtons = overlayCustomButtons,
@@ -547,16 +591,14 @@ private fun AxelAppRoot(app: AxelApplication) {
                                 deviceMemoryTotalMb = app.deviceMemory.totalBytes / (1024L * 1024L),
                             )
                             MainTab.SETTINGS -> SettingsPanel(
-                                playerName = playerName,
+                                playerName = activeAccount?.takeIf { it.isOffline }?.username ?: "Steve",
                                 msAccount = msAccount,
                                 elyAccount = elyAccount,
                                 onLogoutMicrosoft = {
-                                    msAccount = null
-                                    MicrosoftAccountStore.clear(context)
+                                    activeAccount?.takeIf { it.isMicrosoft }?.let { removeAccount(it) }
                                 },
                                 onLogoutEly = {
-                                    elyAccount = null
-                                    ElyAccountStore.clear(context)
+                                    activeAccount?.takeIf { it.isElyBy }?.let { removeAccount(it) }
                                 },
                                 hasBackground = bgSource != null,
                                 onPickBackground = { pickBackground.launch(arrayOf("image/*", "video/*")) },
@@ -586,45 +628,27 @@ private fun AxelAppRoot(app: AxelApplication) {
 
         if (showLoginDialog) {
             MicrosoftLoginDialog(
-                msAccount = msAccount,
-                elyAccount = elyAccount,
-                playerName = playerName,
+                accounts = accounts,
+                activeAccountId = activeAccount?.id,
+                playerName = activeAccount?.takeIf { it.isOffline }?.username ?: "Steve",
                 onDismiss = { showLoginDialog = false },
+                onSelectAccount = { selectAccount(it) },
+                onRemoveAccount = { removeAccount(it) },
+                onAccountRefreshed = { updated ->
+                    AccountSkinLoader.clearCache(context, updated.username)
+                    upsertAccount(updated, makeActive = false)
+                },
                 onMicrosoftAccount = { acct ->
-                    msAccount = acct
-                    MicrosoftAccountStore.save(context, acct)
-                    elyAccount = null
-                    ElyAccountStore.clear(context)
                     AccountSkinLoader.clearCache(context, acct.username)
-                    showLoginDialog = false
+                    upsertAccount(AccountRecord.fromMicrosoft(acct), makeActive = true)
                 },
                 onElyAccount = { acct ->
-                    elyAccount = acct
-                    ElyAccountStore.save(context, acct)
-                    msAccount = null
-                    MicrosoftAccountStore.clear(context)
                     AccountSkinLoader.clearCache(context, acct.username)
-                    showLoginDialog = false
+                    upsertAccount(AccountRecord.fromEly(acct), makeActive = true)
                 },
                 onOfflineName = { name ->
-                    playerName = name
-                    playerPrefs.edit().putString("name", name).apply()
-                    msAccount = null
-                    MicrosoftAccountStore.clear(context)
-                    elyAccount = null
-                    ElyAccountStore.clear(context)
                     AccountSkinLoader.clearCache(context, name)
-                    showLoginDialog = false
-                },
-                onLogoutMicrosoft = {
-                    msAccount = null
-                    MicrosoftAccountStore.clear(context)
-                    showLoginDialog = false
-                },
-                onLogoutEly = {
-                    elyAccount = null
-                    ElyAccountStore.clear(context)
-                    showLoginDialog = false
+                    upsertAccount(AccountRecord.offline(name), makeActive = true)
                 },
             )
         }
@@ -820,17 +844,19 @@ private fun PlayerSkin(
     skinUrl: String? = null,
     preferElyBy: Boolean = false,
     accountKey: String? = null,
+    refreshKey: Int = 0,
 ) {
     val context = LocalContext.current
     val steve = remember { AccountSkinLoader.defaultSteve(context) }
     var skinBmp by remember { mutableStateOf<android.graphics.Bitmap?>(steve) }
     // Muat ulang saat nama, URL skin akun, sumber akun, atau identitas akun berubah.
-    LaunchedEffect(playerName, skinUrl, preferElyBy, accountKey) {
+    LaunchedEffect(playerName, skinUrl, preferElyBy, accountKey, refreshKey) {
         val loaded = AccountSkinLoader.load(
             context = context,
             playerName = playerName,
             skinUrl = skinUrl,
             preferElyBy = preferElyBy,
+            forceRefresh = refreshKey > 0,
         )
         if (loaded != null) skinBmp = loaded
     }

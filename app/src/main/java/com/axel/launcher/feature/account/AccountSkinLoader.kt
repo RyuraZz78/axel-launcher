@@ -3,6 +3,7 @@ package com.axel.launcher.feature.account
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -27,14 +28,25 @@ import java.util.concurrent.TimeUnit
  * - Akun Ely.by -> ambil tekstur dari skinsystem.ely.by (proxy Mojang + skema Ely).
  * - Akun offline -> lookup publik Mojang (api.mojang.com -> sessionserver).
  *   Ini TIDAK login/mengautentikasi akun; hanya membaca skin publik.
- * - Gagal / offline / tidak ditemukan -> fallback skin Steve (jujur, tidak error ke UI).
- * - PNG disimpan di filesDir/skins/ dan dipakai ulang 24 jam. [clearCache]
- *   dipanggil setelah login agar skin akun baru langsung diambil ulang.
+ * - URL http:// dari server resmi (textures.minecraft.net, ely.by) dinaikkan ke
+ *   https:// agar tidak diblokir kebijakan cleartext Android (targetSdk 28).
+ * - Respons diunduh ke .part, divalidasi tanda tangan PNG, lalu di-rename atomik;
+ *   permintaan berikutnya memakai If-Modified-Since (304 = cache tetap dipakai)
+ *   sehingga skin yang berganti di URL sama (Ely.by) ikut segar.
+ * - Gagal / offline / tidak ditemukan -> cache lama bila ada, lalu Steve.
+ *   Kegagalan dicatat ke logcat tag "AxelSkin".
  */
 object AccountSkinLoader {
+    private const val TAG = "AxelSkin"
+    private const val MAX_BYTES = 512 * 1024L
+    private val PNG_MAGIC = byteArrayOf(
+        0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+    )
+
     private val http: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
+        .followRedirects(true)
         .build()
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
@@ -49,12 +61,24 @@ object AccountSkinLoader {
     private fun cacheKeyForUrl(nameKey: String, url: String): String =
         nameKey + "_" + String.format(Locale.US, "%08x", url.hashCode())
 
-    private fun useCached(cache: File, forceRefresh: Boolean): File? {
-        if (forceRefresh) return null
-        val fresh = cache.isFile && cache.length() > 0 &&
-            (System.currentTimeMillis() - cache.lastModified() < 24L * 3600_000L)
-        return if (fresh) cache else null
+    /** Naikkan http:// -> https:// untuk host resmi skin Minecraft/Ely.by. */
+    private fun secureUrl(raw: String): String? {
+        val url = raw.trim()
+        if (url.startsWith("https://")) return url
+        if (!url.startsWith("http://")) return null
+        val host = runCatching { java.net.URI(url).host?.lowercase(Locale.US) }.getOrNull()
+            ?: return url
+        val known = host == "textures.minecraft.net" ||
+            host.endsWith(".minecraft.net") ||
+            host.endsWith(".mojang.com") ||
+            host == "ely.by" ||
+            host.endsWith(".ely.by")
+        return if (known) "https://" + url.removePrefix("http://") else url
     }
+
+    private fun isFresh(cache: File): Boolean =
+        cache.isFile && cache.length() > 0 &&
+            (System.currentTimeMillis() - cache.lastModified() < 24L * 3600_000L)
 
     /** Hapus cache skin untuk [playerName] (semua varian URL) agar diunduh ulang. */
     fun clearCache(context: Context, playerName: String) {
@@ -84,31 +108,35 @@ object AccountSkinLoader {
         val key = sanitize(name)
         var file: File? = null
 
-        // 1) URL langsung (profil Microsoft yang login, atau hasil resolve Ely.by).
-        val direct = skinUrl?.trim()?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+        // 1) URL langsung dari profil Microsoft (atau URL skin hasil resolve).
+        val direct = skinUrl?.let { secureUrl(it) }
         if (direct != null) {
             file = loadFromUrl(direct, key, dir, forceRefresh)
         }
 
         // 2) Ely.by: skinsystem /textures/<nama> -> URL SKIN, lalu unduh.
         if (file == null && preferElyBy) {
-            val resolved = runCatching { fetchElyBySkinUrl(name) }.getOrNull()
+            val resolved = runCatching { fetchElyBySkinUrl(name) }.getOrNull()?.let { secureUrl(it) }
             if (!resolved.isNullOrBlank()) file = loadFromUrl(resolved, key, dir, forceRefresh)
+            if (file == null) {
+                val cache = File(dir, key + ".png")
+                val downloaded = runCatching { downloadElyDirect(name, cache, forceRefresh) }.getOrDefault(false)
+                if (downloaded || (cache.isFile && cache.length() > 0)) file = cache
+            }
         }
 
-        // 3) Mojang lookup publik (akun offline) — termasuk fallback dari Ely.by.
-        if (file == null) {
+        // 3) Mojang lookup publik (akun offline). Cache 24 jam, revalidasi bila kedaluwarsa.
+        if (file == null && !preferElyBy) {
             val cache = File(dir, key + ".png")
-            val fresh = useCached(cache, forceRefresh)
-            if (fresh != null) {
-                file = fresh
+            if (!forceRefresh && isFresh(cache)) {
+                file = cache
             } else {
-                val downloaded = runCatching {
-                    if (preferElyBy) downloadElyDirect(name, cache)
-                    else downloadMojangSkin(name, cache)
-                }.getOrDefault(false)
-                if (downloaded) file = cache
-                else if (cache.isFile && cache.length() > 0) file = cache
+                val downloaded = runCatching { downloadMojangSkin(name, cache, forceRefresh) }.getOrDefault(false)
+                if (downloaded || (cache.isFile && cache.length() > 0)) {
+                    file = cache
+                } else {
+                    Log.w(TAG, "No skin found for " + name + " (Mojang lookup failed and no cache)")
+                }
             }
         }
 
@@ -118,10 +146,14 @@ object AccountSkinLoader {
 
     private fun loadFromUrl(url: String, key: String, dir: File, forceRefresh: Boolean): File? {
         val cache = File(dir, cacheKeyForUrl(key, url) + ".png")
-        useCached(cache, forceRefresh)?.let { return it }
-        val ok = runCatching { downloadUrl(url, cache) }.getOrDefault(false)
-        if (ok) return cache
-        return if (cache.isFile && cache.length() > 0) cache else null
+        val ok = runCatching { downloadUrl(url, cache, forceRefresh) }.getOrDefault(false)
+        if (ok && cache.isFile && cache.length() > 0) return cache
+        if (cache.isFile && cache.length() > 0) {
+            Log.w(TAG, "Using cached skin after download failure: " + url)
+            return cache
+        }
+        Log.w(TAG, "Skin download failed and no cache: " + url)
+        return null
     }
 
     /** Ambil URL skin dari skinsystem.ely.by (JSON textures tanpa base64). */
@@ -134,13 +166,13 @@ object AccountSkinLoader {
     }
 
     /** Fallback langsung ke endpoint PNG skinsystem.ely.by. */
-    private fun downloadElyDirect(name: String, target: File): Boolean {
+    private fun downloadElyDirect(name: String, target: File, forceRefresh: Boolean): Boolean {
         val encoded = URLEncoder.encode(name, "UTF-8")
-        return downloadUrl("https://skinsystem.ely.by/skins/" + encoded + ".png", target)
+        return downloadUrl("https://skinsystem.ely.by/skins/" + encoded + ".png", target, forceRefresh)
     }
 
     /** Lookup Mojang publik lalu unduh SKIN ke [target] (streaming, batas 512 KB). */
-    private fun downloadMojangSkin(name: String, target: File): Boolean {
+    private fun downloadMojangSkin(name: String, target: File, forceRefresh: Boolean): Boolean {
         val profileText = getText("https://api.mojang.com/users/profiles/minecraft/" + URLEncoder.encode(name, "UTF-8"))
             ?: return false
         val id = runCatching {
@@ -156,41 +188,92 @@ object AccountSkinLoader {
                 ?.jsonObject?.get("value")?.jsonPrimitive?.contentOrNull
         }.getOrNull() ?: return false
         val decoded = runCatching { String(Base64.getDecoder().decode(valueB64)) }.getOrNull() ?: return false
-        val skinUrl = runCatching {
+        val rawSkinUrl = runCatching {
             json.parseToJsonElement(decoded).jsonObject["textures"]?.jsonObject
                 ?.get("SKIN")?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
         }.getOrNull()?.takeIf { it.startsWith("https://") || it.startsWith("http://") } ?: return false
+        val skinUrl = secureUrl(rawSkinUrl) ?: return false
 
-        return downloadUrl(skinUrl, target)
+        return downloadUrl(skinUrl, target, forceRefresh)
     }
 
-    /** Unduh PNG ke [target] secara streaming (batas 512 KB, .part atomik). */
-    private fun downloadUrl(url: String, target: File): Boolean {
-        if (!url.startsWith("https://") && !url.startsWith("http://")) return false
-        val req = Request.Builder().url(url).header("User-Agent", "AxelLauncher").build()
-        http.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) return false
+    /**
+     * Unduh PNG ke [target] secara streaming (batas 512 KB, .part atomik).
+     * Bila cache ada dan bukan [forceRefresh], kirim If-Modified-Since: balasan
+     * 304 berarti cache masih valid (perbarui mtime) tanpa mengunduh ulang.
+     * Isi harus diawali tanda tangan PNG sebelum menggantikan cache lama.
+     */
+    private fun downloadUrl(url: String, target: File, forceRefresh: Boolean): Boolean {
+        val secured = secureUrl(url) ?: return false
+        val hasCache = !forceRefresh && target.isFile && target.length() > 0
+        val builder = Request.Builder().url(secured).header("User-Agent", "AxelLauncher")
+        if (hasCache) builder.header("If-Modified-Since", java.util.Date(target.lastModified()).toString())
+        return http.newCall(builder.build()).execute().use { resp ->
+            if (resp.code == 304 && target.isFile && target.length() > 0) {
+                target.setLastModified(System.currentTimeMillis())
+                return true
+            }
+            if (!resp.isSuccessful) {
+                Log.w(TAG, "Skin request failed HTTP " + resp.code + ": " + secured)
+                return false
+            }
             val body = resp.body ?: return false
-            if (body.contentLength() > 512 * 1024) return false
+            if (body.contentLength() > MAX_BYTES) {
+                Log.w(TAG, "Skin too large (" + body.contentLength() + " bytes): " + secured)
+                return false
+            }
             val tmp = File(target.parentFile, target.name + ".part")
             var total = 0L
-            body.byteStream().use { input ->
-                tmp.outputStream().use { out ->
-                    val buf = ByteArray(16 * 1024)
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n <= 0) break
-                        total += n
-                        if (total > 512 * 1024) { tmp.delete(); return false }
-                        out.write(buf, 0, n)
+            try {
+                body.byteStream().use { input ->
+                    tmp.outputStream().use { out ->
+                        val buf = ByteArray(16 * 1024)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n <= 0) break
+                            total += n
+                            if (total > MAX_BYTES) {
+                                Log.w(TAG, "Skin exceeded size limit: " + secured)
+                                tmp.delete()
+                                return false
+                            }
+                            out.write(buf, 0, n)
+                        }
                     }
                 }
+                if (total < PNG_MAGIC.size.toLong() || !hasPngMagic(tmp)) {
+                    Log.w(TAG, "Response is not a PNG (" + total + " bytes): " + secured)
+                    tmp.delete()
+                    return false
+                }
+                if (target.exists()) target.delete()
+                val renamed = tmp.renameTo(target)
+                if (!renamed) {
+                    tmp.copyTo(target, overwrite = true)
+                    tmp.delete()
+                }
+                target.setLastModified(System.currentTimeMillis())
+                return target.isFile && target.length() > 0
+            } catch (e: Exception) {
+                tmp.delete()
+                throw e
             }
-            if (total <= 0L) { tmp.delete(); return false }
-            if (target.exists()) target.delete()
-            return tmp.renameTo(target)
         }
     }
+
+    private fun hasPngMagic(file: File): Boolean = runCatching {
+        file.inputStream().use { input ->
+            val head = ByteArray(PNG_MAGIC.size)
+            var read = 0
+            while (read < head.size) {
+                val n = input.read(head, read, head.size - read)
+                if (n <= 0) break
+                read += n
+            }
+            if (read < PNG_MAGIC.size) return false
+            PNG_MAGIC.indices.all { head[it] == PNG_MAGIC[it] }
+        }
+    }.getOrDefault(false)
 
     private fun getText(url: String): String? = runCatching {
         val req = Request.Builder().url(url).header("User-Agent", "AxelLauncher").build()

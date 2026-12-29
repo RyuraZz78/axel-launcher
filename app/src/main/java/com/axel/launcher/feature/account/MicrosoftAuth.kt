@@ -343,10 +343,29 @@ object MicrosoftAuth {
         if (res.code != 200 || obj == null || name == null || id == null) {
             throw MicrosoftAuthException("Failed to fetch the Minecraft profile (HTTP " + res.code + ").")
         }
-        val skinUrl = runCatching {
-            ((obj["skins"] as? JsonArray)?.firstOrNull() as? JsonObject)?.str("url")
-        }.getOrNull()
+        // Pilih skin berstatus ACTIVE (bukan skin lama/slim yang mungkin
+        // tidak aktif); URL http:// dinaikkan ke https://.
+        val skins = (obj["skins"] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
+        val chosen = skins.firstOrNull { it.str("state") == "ACTIVE" && !it.str("url").isNullOrBlank() }
+            ?: skins.firstOrNull { !it.str("url").isNullOrBlank() }
+        val skinUrl = chosen?.str("url")?.trim()?.takeIf { it.isNotEmpty() }?.let { raw ->
+            if (raw.startsWith("http://")) "https://" + raw.removePrefix("http://") else raw
+        }
         return Triple(name, id, skinUrl)
+    }
+
+    /**
+     * Ambil ulang profil Minecraft (nama, UUID, URL skin aktif) memakai
+     * accessToken yang masih berlaku. Token/sesi tidak diubah. Melempar
+     * MicrosoftAuthException bila token ditolak atau jaringan gagal.
+     */
+    suspend fun refreshProfile(account: MicrosoftAccount): MicrosoftAccount = withContext(Dispatchers.IO) {
+        val profile = fetchProfile(account.accessToken)
+        account.copy(
+            username = profile.first,
+            uuid = profile.second,
+            skinUrl = profile.third,
+        )
     }
 }
 

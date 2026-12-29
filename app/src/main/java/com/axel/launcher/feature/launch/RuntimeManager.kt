@@ -524,6 +524,10 @@ class RuntimeManager(
         // Argumen game: bentuk yang dibaca net.minecraft.client.main.Main.
         // Versi lama (<= 1.12, tanpa blok "arguments") memakai string minecraftArguments
         // dengan placeholder ${...}; versi modern memakai daftar argumen standar.
+        // UUID wajib format 32-hex bertanda hubung (8-4-4-4-12, huruf kecil):
+        // API profil Microsoft mengembalikan id tanpa tanda hubung, sedangkan
+        // skin loader & server online-mode memakai UUID berformat standar.
+        val launchUuid: String = normalizeDashedUuid(uuid)
         val legacyGameArgs: List<String>? = detail?.minecraftArguments?.takeIf { it.isNotBlank() }?.let { tmpl ->
             val values = mapOf(
                 "auth_player_name" to username.ifBlank { "Steve" },
@@ -532,9 +536,9 @@ class RuntimeManager(
                 "assets_root" to assetsDir.absolutePath,
                 "game_assets" to assetsDir.absolutePath,
                 "assets_index_name" to assetIndexId,
-                "auth_uuid" to uuid.ifBlank { "00000000-0000-0000-0000-000000000000" },
+                "auth_uuid" to launchUuid,
                 "auth_access_token" to accessToken.ifBlank { "0" },
-                "auth_session" to ("token:" + accessToken.ifBlank { "0" } + ":" + uuid.ifBlank { "00000000-0000-0000-0000-000000000000" }),
+                "auth_session" to ("token:" + accessToken.ifBlank { "0" } + ":" + launchUuid),
                 "user_type" to userType.ifBlank { "legacy" },
                 "version_type" to "release",
                 "user_properties" to "{}",
@@ -553,7 +557,7 @@ class RuntimeManager(
             "--gameDir", gameDir.absolutePath,
             "--assetsDir", assetsDir.absolutePath,
             "--assetIndex", assetIndexId,
-            "--uuid", uuid.ifBlank { "00000000-0000-0000-0000-000000000000" },
+            "--uuid", launchUuid,
             "--accessToken", accessToken.ifBlank { "0" },
             "--clientId", "",
             "--xuid", "",
@@ -607,6 +611,21 @@ class RuntimeManager(
             env["POJAV_EMUI_ITERATOR_MITIGATE"] = "1"
         }
         return JvmLaunchSpec(jvmArgs = jvmArgs, env = env, warnings = warnings)
+    }
+
+    /**
+     * Normalisasi UUID ke format standar 8-4-4-4-12 huruf kecil. API profil
+     * Microsoft mengembalikan 32 hex tanpa tanda hubung; Minecraft & skin
+     * loader membutuhkan UUID bertanda hubung.
+     */
+    private fun normalizeDashedUuid(raw: String): String {
+        val clean = raw.trim().replace("-", "")
+        if (clean.length == 32 && clean.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) {
+            val h = clean.lowercase()
+            return h.substring(0, 8) + "-" + h.substring(8, 12) + "-" + h.substring(12, 16) + "-" +
+                h.substring(16, 20) + "-" + h.substring(20)
+        }
+        return raw.trim().ifBlank { "00000000-0000-0000-0000-000000000000" }
     }
 
     /** Evaluasi rule Mojang untuk Linux (tanpa fitur demo seperti has_custom_resolution). */

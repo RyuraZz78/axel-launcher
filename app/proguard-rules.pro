@@ -10,6 +10,8 @@
 -keep class com.axel.launcher.feature.touchcontrol.CustomButton { *; }
 -keep class com.axel.launcher.feature.launch.Fabric* { *; }
 -keep class com.axel.launcher.feature.launch.LoaderProfile { *; }
+-keep class com.axel.launcher.feature.account.AccountRecord { *; }
+-keep class com.axel.launcher.feature.account.AccountRecordserializer { *; }
 -keepattributes Signature, InnerClasses, EnclosingMethod
 
 # Jembatan JNI: nama kelas & method harus tetap sama karena dicari dari kode

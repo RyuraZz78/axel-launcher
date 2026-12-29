@@ -57,6 +57,8 @@ fun GameLaunchPanel(
     onAccountUpdated: ((MicrosoftAccount) -> Unit)? = null,
     /** Akun Ely.by yang login (null = tidak memakai akun Ely.by). */
     elyAccount: ElyAccount? = null,
+    /** Dipanggil bila token akun Ely.by diperbarui (refresh) agar root menyimpannya. */
+    onElyAccountUpdated: ((ElyAccount) -> Unit)? = null,
     controlTheme: OverlayTheme = OverlayTheme.Minimal,
     controlFeatures: Set<OverlayFeature> = OverlayFeature.entries.toSet(),
     controlCustomButtons: List<CustomButton> = emptyList(),
@@ -323,10 +325,42 @@ fun GameLaunchPanel(
     }
     val elyInjectorPending = showGame && elyAccount != null && injectorJar == null
 
-    // Sesi Microsoft kedaluwarsa (token MC ±24 jam): perbarui dulu sebelum meluncur.
+    // Token Ely.by (Yggdrasil) di-refresh sekali tiap sesi peluncuran; bila
+    // jaringan gagal, akun lama tetap dipakai (tidak memblokir peluncuran).
+    var freshElyAccount by remember { mutableStateOf<ElyAccount?>(null) }
+    var elyRefreshTried by remember { mutableStateOf(false) }
+    LaunchedEffect(showGame, elyAccount?.uuid) {
+        val ely = elyAccount
+        if (!showGame || ely == null) {
+            if (!showGame) { freshElyAccount = null; elyRefreshTried = false }
+            return@LaunchedEffect
+        }
+        if (elyRefreshTried) return@LaunchedEffect
+        val updated = runCatching { ElyByAuth.refresh(ely) }.getOrNull()
+        if (updated != null) {
+            freshElyAccount = updated
+            onElyAccountUpdated?.invoke(updated)
+        }
+        elyRefreshTried = true
+    }
+    val resolvedEly: ElyAccount? = if (elyAccount == null) null else {
+        freshElyAccount?.takeIf { it.uuid == elyAccount.uuid } ?: elyAccount.takeIf { elyRefreshTried }
+    }
+    val elyRefreshPending = showGame && elyAccount != null && resolvedEly == null
+
+    // Sesi Microsoft: token kedaluwarsa -> refresh penuh (gagal = batalkan);
+    // token masih berlaku -> ambil ulang profil (skin aktif terbaru) tanpa
+    // memblokir peluncuran bila permintaan profil gagal.
     LaunchedEffect(showGame, msAccount?.accessToken, msAccount?.expiresAt) {
         val acct = msAccount
-        if (!showGame || acct == null || !acct.isExpired) return@LaunchedEffect
+        if (!showGame || acct == null) return@LaunchedEffect
+        if (!acct.isExpired) {
+            val updated = runCatching { MicrosoftAuth.refreshProfile(acct) }.getOrNull()
+            freshAccount = updated ?: acct
+            refreshedFrom = acct.accessToken
+            if (updated != null) onAccountUpdated?.invoke(updated)
+            return@LaunchedEffect
+        }
         val result = runCatching { MicrosoftAuth.refresh(acct) }
         val updated = result.getOrNull()
         if (updated != null) {
@@ -336,13 +370,14 @@ fun GameLaunchPanel(
         } else {
             val err = result.exceptionOrNull()
             if (err !is kotlinx.coroutines.CancellationException) {
-                message = "Failed to refresh Microsoft account session: ${err?.message ?: "try again"}"
+                message = "Failed to refresh Microsoft account session: " + (err?.message ?: "try again")
                 showGame = false
             }
         }
     }
 
-    if (showGame && instance != null && status?.jvmUsed != true && !accountPending && !elyInjectorPending) {
+    if (showGame && instance != null && status?.jvmUsed != true && !accountPending && !elyInjectorPending && !elyRefreshPending) {
+
         val gameDir = gameDirFor?.invoke(instance.id) ?: withContextFile(instance, mojangRoot)
         val validation = LaunchProfileBuilder.build(instance, gameDir, deviceMemory ?: dummyMemory())
         val profile = validation.profile
@@ -357,7 +392,7 @@ fun GameLaunchPanel(
             )
             GameSettings.applyFpsLimit(gameDir, launchSettings.fpsLimit)
             GameSettings.applyWindowOptions(gameDir, effective.first, effective.second)
-            val activeEly = elyAccount
+            val activeEly = resolvedEly
             val spec = runtimeManager.buildLaunchSpec(
                 profile, gameDir, instance.minecraftVersion, assetsDir,
                 username = resolvedAccount?.username ?: activeEly?.username ?: username,
@@ -431,7 +466,7 @@ fun GameLaunchPanel(
     // Mode directLaunch: tombol PLAY langsung memulai game tanpa menu Mainkan.
     // Selama persiapan hanya indikator ringkas yang tampil; bila gagal tampil
     // kartu error dengan Retry/Back (jujur, tidak berpura-pura bisa main).
-    if (directLaunch && !showGame) {
+    if (directLaunch && (!showGame || accountPending || elyInjectorPending || elyRefreshPending)) {
         val problemText = message ?: status?.missing()?.takeIf { it.isNotEmpty() }
             ?.joinToString(", ")?.let { "Still missing: $it" }
         val hasProblem = !autoPreparing && !checking && problemText != null && status?.playable != true

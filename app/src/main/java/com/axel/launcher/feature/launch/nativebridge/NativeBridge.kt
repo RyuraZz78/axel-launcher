@@ -94,6 +94,18 @@ object NativeBridge {
         return runCatching { nativeIsJvmUsed() }.getOrDefault(false)
     }
 
+    /**
+     * Sambungkan ulang Surface Android ke bridge native. Dipanggil saat
+     * SurfaceView membuat permukaan baru (kembali dari background/Activity
+     * dibuat ulang) supaya game tetap bisa menggambar, seperti Pojav yang
+     * memanggil setupBridgeWindow lagi di surfaceCreated.
+     */
+    fun updateSurface(surface: Any?) {
+        if (surface == null) return
+        if (!ensureLoaded()) return
+        runCatching { nativeUpdateSurface(surface) }
+    }
+
     /** Dipanggil lapisan input (overlay sentuh) untuk meneruskan event ke bridge. */
     fun sendInput(eventType: Int, a: Float, b: Float, c: Float) {
         if (!ensureLoaded()) return
@@ -105,6 +117,7 @@ object NativeBridge {
     private external fun nativeStatus(): String
     private external fun nativeIsJvmUsed(): Boolean
     private external fun nativeSendInput(eventType: Int, a: Float, b: Float, c: Float)
+    private external fun nativeUpdateSurface(surface: Any?)
 
     /** Kode event input yang dikenali bridge (samakan dengan konstanta di C++). */
     object InputEvent {

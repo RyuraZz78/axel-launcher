@@ -14,7 +14,7 @@ import android.content.pm.ApplicationInfo
  * sebagai proses/runtime terpisah.
  *
  * Logika baru, berbasis RAM fisik & yang tersedia:
- *  - Cap = min(50% RAM fisik, RAM available sekarang - cadangan sistem 1.5GB, 6144 MB)
+ *  - Cap = min(40% RAM fisik, RAM available sekarang - cadangan sistem 1.5GB, 6144 MB)
  *  - Floor = 512 MB di HP >= 4GB, 384 MB di bawahnya (jujur: di bawah itu MC tak realistis)
  * HP 12 GB -> cap efektif ~4-6 GB, alokasi 1024 MB jelas aman.
  */
@@ -40,9 +40,11 @@ object MemoryGuard {
 
     /** Batas atas yang aman & realistis untuk JVM Minecraft di HP ini sekarang. */
     fun safeMaxHeapMb(device: DeviceMemory): Int {
-        val halfPhysical = (device.totalMb / 2).toInt()
+        // 40% (bukan 50%): JVM dan buffer GL/native hidup di proses yang sama,
+        // sisakan ruang agar LMK Android tidak membunuh aplikasi saat bermain.
+        val partPhysical = (device.totalMb * 0.40).toInt()
         val headroom = (device.availableMb - 1536).toInt().coerceAtLeast(512) // sisakan 1.5GB utk Android
-        return minOf(halfPhysical, headroom, 6144).coerceAtLeast(512)
+        return minOf(partPhysical, headroom, 6144).coerceAtLeast(safeMinHeapMb(device))
     }
 
     fun safeMinHeapMb(device: DeviceMemory): Int =
@@ -51,8 +53,8 @@ object MemoryGuard {
     /** Alokasi default yang direkomendasikan (dipakai preset Auto). */
     fun recommendedHeapMb(device: DeviceMemory): Int {
         val safeMax = safeMaxHeapMb(device)
-        val target = (device.totalMb * 0.28).toInt() // ~28% RAM fisik sudah royal utk MC Java
-        return target.coerceIn(safeMinHeapMb(device), safeMax).coerceAtMost(4096)
+        val target = (device.totalMb * 0.22).toInt() // ~22% RAM fisik: cukup utk MC Java, hemat untuk sistem
+        return target.coerceIn(safeMinHeapMb(device), safeMax).coerceAtMost(3072)
     }
 
     /**

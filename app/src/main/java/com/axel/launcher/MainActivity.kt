@@ -120,6 +120,12 @@ private data class ActiveGame(
     val warnings: List<String>,
 )
 
+// Sesi game disimpan di luar state Activity supaya Activity yang dibuat ulang
+// (mis. saat kembali dari background) tetap menampilkan GameScreen yang sama.
+private object ActiveGameStore {
+    var game: ActiveGame? = null
+}
+
 private enum class MainTab(val label: String) {
     INSTANCE("Instance"),
     MUSIC("Music"),
@@ -289,7 +295,7 @@ private fun AxelAppRoot(app: AxelApplication) {
         var launchInstanceId by remember { mutableStateOf<String?>(null) }
         var autoPlayInstanceId by remember { mutableStateOf<String?>(null) }
         // Saat tidak null: hanya GameScreen yang dikomposisi — UI launcher tidak dirender.
-        var activeGame by remember { mutableStateOf<ActiveGame?>(null) }
+        var activeGame by remember { mutableStateOf(ActiveGameStore.game) }
         // State unduhan latar belakang untuk bar progres di bagian bawah layar.
         val downloadState by InstanceDownloader.state.collectAsState()
         var downloadBarDismissed by remember { mutableStateOf(false) }
@@ -341,6 +347,7 @@ private fun AxelAppRoot(app: AxelApplication) {
                 customButtons = overlayCustomButtons,
                 onExit = {
                     // Kembali ke daftar instance (tanpa menu Mainkan).
+                    ActiveGameStore.game = null
                     activeGame = null
                     launchInstanceId = null
                     autoPlayInstanceId = null
@@ -542,7 +549,11 @@ private fun AxelAppRoot(app: AxelApplication) {
                                             if (autoPlayInstanceId == launchInst.id) autoPlayInstanceId = null
                                         },
                                         launchSettings = launchSettings,
-                                        onStartGame = { a, e, w -> activeGame = ActiveGame(a, e, w) },
+                                        onStartGame = { a, e, w ->
+                                            val session = ActiveGame(a, e, w)
+                                            ActiveGameStore.game = session
+                                            activeGame = session
+                                        },
                                         onBack = {
                                             launchInstanceId = null
                                             if (autoPlayInstanceId == launchInst.id) autoPlayInstanceId = null

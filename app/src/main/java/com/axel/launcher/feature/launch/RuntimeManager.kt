@@ -509,7 +509,9 @@ class RuntimeManager(
         }
         val userJvmArgs = extraJvmArgs.split(Regex("\\s+")).filter {
             it.startsWith("-") && !it.startsWith("--") &&
-                listOf("-Djava.home=", "-XX:").none { pp -> it.startsWith(pp) }
+                // -Xmx/-Xms dari extra args dibuang agar tidak menimpa heap
+                // yang sudah divalidasi MemoryGuard (mencegah alokasi ganda).
+                listOf("-Djava.home=", "-XX:", "-Xmx", "-Xms").none { pp -> it.startsWith(pp) }
         }
         val authlibArgs = if (authlibInjectorJar != null) {
             if (authlibInjectorJar.isFile && authlibInjectorJar.length() > 0) {

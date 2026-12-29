@@ -225,14 +225,38 @@ private fun GameScreenBody(
         }
     }
 
+    // Surface yang sudah tersambung ke bridge native (holder non-state).
+    val nativeSurface = remember { NativeSurfaceHolder() }
     DisposableEffect(surfaceRef) {
         val surf = surfaceRef
-        if (surf != null && surf.isValid && !started) {
-            started = true
-            val result = runCatching { NativeBridge.startGame(surf, args, env) }
-            statusText = result.getOrElse { "FAILED: ${it.message ?: "bridge could not be called"}" }
+        if (surf == null || !surf.isValid) {
+            nativeSurface.attached = null
+        } else if (nativeSurface.attached !== surf) {
+            if (!started) {
+                val bridgeStatus = NativeBridge.status()
+                val sessionAlive = NativeBridge.isJvmUsed() ||
+                    RUNNING_STATUS_PREFIXES.any { bridgeStatus.startsWith(it) }
+                if (sessionAlive) {
+                    // Activity dibuat ulang saat JVM sudah berjalan di proses ini:
+                    // jangan panggil startGame lagi (satu JVM per proses), cukup
+                    // sambungkan ulang permukaan lalu lanjutkan sesi.
+                    started = true
+                    nativeSurface.attached = surf
+                    NativeBridge.updateSurface(surf)
+                } else {
+                    started = true
+                    nativeSurface.attached = surf
+                    val result = runCatching { NativeBridge.startGame(surf, args, env) }
+                    statusText = result.getOrElse { "FAILED: ${it.message ?: "bridge could not be called"}" }
+                }
+            } else {
+                // Surface dibuat ulang (kembali dari background): sambungkan ulang
+                // agar renderer tetap punya jendela yang hidup (gaya Pojav).
+                nativeSurface.attached = surf
+                NativeBridge.updateSurface(surf)
+            }
         }
-        onDispose { /* Surface dilepas oleh SurfaceView holders; tidak disimpan */ }
+        onDispose { /* Surface dilepas oleh SurfaceView; native tidak di-release di sini */ }
     }
 
     // Poll bridge status every 500 ms: LOADING_JVM → CREATING_JVM → RUNNING →
@@ -577,6 +601,17 @@ private fun GameScreenBody(
     }
 }
 
+
+/** Wadah referensi surface yang sudah disambungkan ke bridge native. */
+private class NativeSurfaceHolder {
+    var attached: android.view.Surface? = null
+}
+
+// Status bridge yang menandakan sesi JVM masih berjalan di proses ini.
+private val RUNNING_STATUS_PREFIXES = listOf(
+    "STARTING", "PREPARING", "LOADING_JVM", "CREATING_JVM", "RUNNING", "ALREADY_RUNNING",
+    "MEMULAI", "MENYIAPKAN", "MEMUAT_JVM", "MEMBUAT_JVM", "MENJALANKAN", "SEDANG_BERJALAN",
+)
 
 /** Wadah referensi EditText keyboard virtual (bukan state Compose). */
 private class TextInputHolder {

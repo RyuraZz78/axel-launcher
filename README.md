@@ -32,7 +32,7 @@ Native (opsional, fase lanjut)
 | Heap meledak saat unduh | OkHttp `ResponseBody.byteStream()` + `BufferedInputStream`, tulis per-chunk 8KB ke file, update progress per-chunk (throttle 100ms). Tidak pernah `readBytes()` untuk file besar. |
 | Bitmap raksasa | Coil `size(screenPx)`, `memoryCachePolicy` dibatasi di Potato Mode. Palette diekstrak dari bitmap yang sudah di-downscale (max 112px sisi terpanjang). |
 | Daftar panjang | `LazyColumn`/`LazyGrid` + pagination Modrinth (`offset`/`limit`), bukan load semua. |
-| LMK (Low Memory Killer) | Alokasi RAM JVM per instance divalidasi terhadap `ActivityManager.memoryClass` / total RAM device (lihat `MemoryGuard`). Potato Mode menolak alokasi > 50% RAM fisik. |
+| LMK (Low Memory Killer) | Alokasi RAM JVM per instance divalidasi terhadap `ActivityManager.memoryClass` / total RAM device (lihat `MemoryGuard`). Potato Mode menolak alokasi > 40% RAM fisik. |
 
 ### Alur data tipikal
 `MainActivity` → `AxelAppNav` (Compose Navigation) → Screen (collect `StateFlow`
@@ -228,6 +228,13 @@ Ini bagian terpenting — jangan lewati sebelum menulis kode launch.
 
 ## 0.9.28 — Fix import MojangClient di panel Mainkan
 - Menambahkan import `MojangClient` yang hilang di `GameLaunchPanel.kt` (penyebab gagal kompilasi CI 0.9.27). Audit statis internal: import, tanda tangan fungsi, simbol JNI, dan keseimbangan kurung semua diverifikasi.
+
+## 0.9.72 — Stabil saat bermain: re-attach surface, singleTask, heap lebih aman
+
+- **Surface dibuat ulang saat kembali dari background**: `GameScreen` memanggil `NativeBridge.updateSurface` (JNI `nativeUpdateSurface` -> `JREUtils.setupBridgeWindow`) setiap permukaan baru dibuat, sama seperti Pojav di `surfaceCreated`. C++ menyimpan GlobalRef surface terbaru sehingga `prepareLaunch` memakai permukaan yang masih hidup bila Activity dibuat ulang saat JVM disiapkan.
+- **Sesi game bertahan saat Activity dibuat ulang**: `ActiveGameStore` menyimpan sesi aktif di luar state Compose; `GameScreen` mendeteksi JVM yang sudah berjalan dan hanya menyambung ulang surface (tanpa memanggil `startGame` kedua). Manifest: `MainActivity` memakai `launchMode="singleTask"` + `alwaysRetainTaskState="true"` sehingga membuka ikon launcher mengembalikan ke game yang sedang berjalan.
+- **Heap lebih aman dari LMK**: `MemoryGuard.safeMaxHeapMb` dibatasi 40% RAM fisik, rekomendasi 22% (maks 3072 MB), dan lantai minimum tidak bisa melebihi cap; `-Xmx`/`-Xms` dari extra JVM args dibuang agar tidak menimpa heap yang sudah divalidasi.
+- Catatan jujur: diverifikasi lewat cek statis + build CI; belum diuji di perangkat.
 
 ## 0.9.71 — Audit menyeluruh + perbaikan kecil akun & skin
 - Audit statis seluruh kode (46 file Kotlin/Java/C++): keseimbangan kurung/string, validitas 7 XML, referensi manifest/network_security_config/resource, kecocokan simbol JNI dan konstanta InputEvent 1–9, env AXEL_*, import internal, serta pemakaian readBytes/runBlocking/TODO/Thread.sleep. Tidak ada pelanggaran konvensi yang tersisa.

@@ -186,6 +186,11 @@ static PojavLib g_pojav;
 static std::mutex g_pojavMu;
 static JavaVM *g_artVm = nullptr;
 
+// Surface terbaru (GlobalRef) agar prepareLaunch memakai permukaan yang
+// masih hidup bila Activity dibuat ulang saat JVM belum selesai disiapkan.
+static std::mutex g_surfaceMu;
+static jobject g_latestSurface = nullptr;
+
 // ── Input: pointer fungsi critical_* dari libpojavexec.so ────────────────────
 // Fungsi-fungsi ini dipanggil langsung dari C++ (tanpa lewat ART) dan membaca
 // state pojav_environ di dalam libpojavexec.so yang sama.
@@ -755,6 +760,63 @@ static void detachArt(ArtThread &art) {
 
 // Lepas hanya GlobalRef surface (tanpa releaseBridgeWindow) untuk kegagalan
 // sebelum bridge sempat terpasang.
+// Simpan GlobalRef surface terbaru dan lepaskan ref lama (dipanggil dari
+// thread ART yang memanggil JNI).
+static void storeLatestSurface(JNIEnv *env, jobject surface) {
+    if (!env) return;
+    jobject ref = surface ? env->NewGlobalRef(surface) : nullptr;
+    jobject old = nullptr;
+    {
+        std::lock_guard<std::mutex> lk(g_surfaceMu);
+        old = g_latestSurface;
+        g_latestSurface = ref;
+    }
+    if (old) env->DeleteGlobalRef(old);
+}
+
+// Ambil surface terbaru sebagai local ref untuk thread pemanggil; null bila
+// belum ada.
+static jobject borrowLatestSurface(JNIEnv *env) {
+    if (!env) return nullptr;
+    std::lock_guard<std::mutex> lk(g_surfaceMu);
+    return g_latestSurface ? env->NewLocalRef(g_latestSurface) : nullptr;
+}
+
+static void clearLatestSurface(JNIEnv *env) {
+    if (!env) return;
+    jobject old = nullptr;
+    {
+        std::lock_guard<std::mutex> lk(g_surfaceMu);
+        old = g_latestSurface;
+        g_latestSurface = nullptr;
+    }
+    if (old) env->DeleteGlobalRef(old);
+}
+
+// Sambungkan ulang surface Android ke pojav_environ->pojavWindow (Pojav:
+// setupBridgeWindow dipanggil lagi di surfaceCreated saat surface dibuat ulang).
+static void updateBridgeSurface(JNIEnv *env, jobject surface) {
+    if (!env || !surface) return;
+    storeLatestSurface(env, surface);
+    void (*setupWin)(JNIEnv *, jclass, jobject) = nullptr;
+    {
+        std::lock_guard<std::mutex> lk(g_pojavMu);
+        setupWin = g_pojav.setupBridgeWindow;
+    }
+    if (!setupWin) {
+        ALOGI("surface stored; Pojav bridge not registered yet");
+        return;
+    }
+    setupWin(env, nullptr, surface);
+    if (env->ExceptionCheck()) {
+        env->ExceptionDescribe();
+        env->ExceptionClear();
+        ALOGE("setupBridgeWindow threw an exception while re-attaching surface");
+    } else {
+        ALOGI("Native surface re-attached to Pojav bridge");
+    }
+}
+
 static void releaseSurfaceRef(LaunchJob *job, JNIEnv *artEnv) {
     if (job->surface && artEnv) {
         artEnv->DeleteGlobalRef(job->surface);
@@ -773,6 +835,7 @@ static void cleanupLaunch(LaunchJob *job, JNIEnv *artEnv) {
         artEnv->DeleteGlobalRef(job->surface);
         job->surface = nullptr;
     }
+    clearLatestSurface(artEnv);
 }
 
 // Siapkan environment + LD_LIBRARY_PATH + bridge window + chdir untuk peluncuran.
@@ -839,15 +902,22 @@ static bool prepareLaunch(LaunchJob *job, JNIEnv *artEnv, bool minimalLibs, std:
     }
 
     // Surface Android -> pojav_environ->pojavWindow (dipakai pojavInit GLFW).
+    // Pakai surface terbaru (bila sudah diganti saat Activity dibuat ulang);
+    // fallback ke surface awal dari startGame.
+    jobject bridgeSurface = borrowLatestSurface(artEnv);
+    bool bridgeSurfaceIsLocal = (bridgeSurface != nullptr);
+    if (!bridgeSurface) bridgeSurface = job->surface;
     if (g_pojav.setupBridgeWindow) {
-        g_pojav.setupBridgeWindow(artEnv, nullptr, job->surface);
+        g_pojav.setupBridgeWindow(artEnv, nullptr, bridgeSurface);
+        if (bridgeSurfaceIsLocal && bridgeSurface) artEnv->DeleteLocalRef(bridgeSurface);
         if (artEnv->ExceptionCheck()) {
             artEnv->ExceptionDescribe();
             artEnv->ExceptionClear();
             err = "setupBridgeWindow threw an exception";
             return false;
         }
-    } else if (job->surface) {
+    } else if (bridgeSurface) {
+        if (bridgeSurfaceIsLocal) artEnv->DeleteLocalRef(bridgeSurface);
         err = "setupBridgeWindow symbol missing from libpojavexec.so";
         return false;
     }
@@ -1458,6 +1528,12 @@ Java_com_axel_launcher_feature_launch_nativebridge_NativeBridge_nativeStartGame(
     std::string status = axel::startGame(
         runtimeRoot, jvmHome, libDir, classpath, mainClass, gameArgs, gameDir, jvmArgs, envVec, surfaceRef);
     return env->NewStringUTF(status.c_str());
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_axel_launcher_feature_launch_nativebridge_NativeBridge_nativeUpdateSurface(
+    JNIEnv *env, jobject /*thiz*/, jobject surface) {
+    axel::updateBridgeSurface(env, surface);
 }
 
 extern "C" JNIEXPORT jstring JNICALL

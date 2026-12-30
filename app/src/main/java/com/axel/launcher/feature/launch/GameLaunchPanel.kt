@@ -240,14 +240,29 @@ fun GameLaunchPanel(
                     return@launch
                 }
                 // 2) JRE sesuai versi Minecraft: JRE8 untuk versi lama (<= 1.16.5, mis. 1.12),
-                //    JRE25 untuk 26.x, JRE17 untuk versi lain.
+                //    JRE21 untuk 1.20.5–1.21.11, JRE25 untuk 26.x, JRE17 untuk lainnya.
+                //    Trigger memakai JRE yang DIBUTUHKAN versi ini — "ada JRE apa pun"
+                //    (mis. JRE17 terpasang untuk MC Java 21) tetap memicu unduh yang benar.
                 val st0 = status
-                if (st0 != null && !st0.androidJvmPresent) {
+                val neededJrePresent = st0?.let { st ->
+                    when {
+                        st.requiredJava <= 8 -> inst.isJre8Installed()
+                        st.requiredJava == 21 -> inst.isJre21Installed()
+                        st.requiredJava > 21 -> inst.isJre25Installed()
+                        else -> inst.isJre17Installed() || inst.isJre21Installed() || inst.isJre25Installed()
+                    }
+                } ?: true
+                if (st0 != null && !neededJrePresent) {
                     when {
                         st0.requiredJava <= 8 -> {
                             message = "Preparing to play… downloading Pojav JRE8 (required by Minecraft ${st0.versionId})."
                             runCatching { inst.downloadAndInstallJre8 { p -> jreProgress = p } }
                                 .onFailure { e -> message = "Failed to download Pojav JRE8: " + (e.message ?: "error") + ". Try again with the button below." }
+                        }
+                        st0.requiredJava == 21 -> {
+                            message = "Preparing to play… downloading Pojav JRE21 (required by Minecraft ${st0.versionId})."
+                            runCatching { inst.downloadAndInstallJre21 { p -> jreProgress = p } }
+                                .onFailure { e -> message = "Failed to download Pojav JRE21: " + (e.message ?: "error") + ". Try again with the button below." }
                         }
                         st0.requiredJava > 21 -> {
                             message = "Preparing to play… downloading Pojav JRE25 (required by Minecraft ${st0.versionId})."
@@ -289,6 +304,7 @@ fun GameLaunchPanel(
         val inst = installer ?: run { message = "Runtime installer is not available."; return }
         val required = status?.requiredJava ?: 17
         val needJava8 = required <= 8
+        val needJava21 = required == 21
         val needJava25 = required > 21
         importing = true
         jreProgress = 0f
@@ -296,6 +312,7 @@ fun GameLaunchPanel(
             runCatching {
                 when {
                     needJava8 -> inst.downloadAndInstallJre8 { p -> jreProgress = p }
+                    needJava21 -> inst.downloadAndInstallJre21 { p -> jreProgress = p }
                     needJava25 -> inst.downloadAndInstallJre25 { p -> jreProgress = p }
                     else -> inst.downloadAndInstallJre { p -> jreProgress = p }
                 }
@@ -304,6 +321,7 @@ fun GameLaunchPanel(
                     importing = false; jreProgress = null
                     message = when {
                         needJava8 -> "Pojav JRE8 installed ($n files from ${inst.jre8FileName()})."
+                        needJava21 -> "Pojav JRE21 installed ($n files)."
                         needJava25 -> "Pojav JRE25 installed ($n files)."
                         else -> "Pojav JRE17 installed ($n files from ${inst.jreFileName()})."
                     }
@@ -713,6 +731,7 @@ fun GameLaunchPanel(
                                     else {
                                         val label = when {
                                             st.requiredJava <= 8 -> "Download Pojav JRE8"
+                                            st.requiredJava == 21 -> "Download Pojav JRE21"
                                             st.requiredJava > 21 -> "Download Pojav JRE25"
                                             else -> "Download Pojav JRE17"
                                         }

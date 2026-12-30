@@ -68,7 +68,7 @@ data class RuntimeStatus(
                 when {
                     requiredJava <= 8 -> "OpenJDK for Android (JVM) — download Pojav JRE8 (required by this Minecraft version)"
                     requiredJava > 21 -> "OpenJDK for Android (JVM) — download Pojav JRE25 (required by this Minecraft version)"
-                    requiredJava >= 21 -> "OpenJDK for Android (JVM) — Pojav JRE21"
+                    requiredJava >= 21 -> "OpenJDK for Android (JVM) — download Pojav JRE21 (required by this Minecraft version)"
                     else -> "OpenJDK for Android (JVM) — download Pojav JRE17"
                 }
             )

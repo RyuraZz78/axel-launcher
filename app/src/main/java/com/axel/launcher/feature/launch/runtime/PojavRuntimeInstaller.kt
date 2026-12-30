@@ -149,7 +149,14 @@ class PojavRuntimeInstaller(
      */
     suspend fun installBundledRuntime(context: Context): Int = withContext(io) {
         val marker = bundledRuntimeMarker()
-        if (marker.exists()) return@withContext 0
+        // Self-heal: marker lama dari ekstraksi parsial (upgrade / proses mati
+        // di tengah) tidak boleh mengunci keadaan rusak selamanya — pasang
+        // ulang bila ada komponen bundel yang hilang. Inilah penyebab MC
+        // Java 21 FC: marker ada, JRE21 bundel tidak lengkap, panel lalu
+        // mengunduh JRE17 yang salah versi.
+        if (marker.exists() && isPojavBridgeInstalled() && isJre21Installed() &&
+            isJre17Installed() && isJre8Installed()
+        ) return@withContext 0
         val assets = context.applicationContext.assets
         var count = 0
         fun copyAsset(assetPath: String, dest: File) {
@@ -422,23 +429,40 @@ class PojavRuntimeInstaller(
     }
 
     /**
+     * Unduh JRE21 Android lalu ekstrak ke runtime/jre21/ — wajib untuk
+     * Minecraft 1.20.5–1.21.11 (javaVersion.majorVersion 21). Bundel APK
+     * hanya berisi JRE21 arm64; perangkat ABI lain (dan ekstraksi bundel
+     * yang gagal sebagian) memakai jalur unduh ini. Sebelumnya panel
+     * mengunduh JRE17 untuk versi Java 21 → game langsung FC.
+     */
+    suspend fun downloadAndInstallJre21(onProgress: (Float) -> Unit = {}): Int =
+        downloadMojoJreZip(21, onProgress)
+
+    /**
      * Unduh JRE25 Android lalu ekstrak ke runtime/jre25/ — wajib untuk
      * Minecraft 26.x (javaVersion.majorVersion 25); JRE21 menolak class
-     * Java 25 dan game langsung FC. Sumber: rilis "rolling" resmi
-     * MojoLauncher/android-openjdk-build-multiarch (`jre25-pojav.zip`,
-     * berisi universal.tar.xz + bin-<arch>.tar.xz seperti bundel Pojav).
+     * Java 25 dan game langsung FC.
      */
-    suspend fun downloadAndInstallJre25(onProgress: (Float) -> Unit = {}): Int = withContext(io) {
-        val zipFile = File(runtimeRoot, "jre25-pojav.zip").apply { parentFile?.mkdirs() }
+    suspend fun downloadAndInstallJre25(onProgress: (Float) -> Unit = {}): Int =
+        downloadMojoJreZip(25, onProgress)
+
+    /**
+     * Unduh zip JRE <major>-pojav dari rilis "rolling" resmi
+     * MojoLauncher/android-openjdk-build-multiarch (isi split
+     * universal.tar.xz + bin-<arch>.tar.xz seperti bundel Pojav) lalu
+     * gabungkan ke runtime/jre<major>/.
+     */
+    private suspend fun downloadMojoJreZip(major: Int, onProgress: (Float) -> Unit = {}): Int = withContext(io) {
+        val zipFile = File(runtimeRoot, "jre$major-pojav.zip").apply { parentFile?.mkdirs() }
         try {
             val req = Request.Builder()
-                .url("https://github.com/MojoLauncher/android-openjdk-build-multiarch/releases/download/rolling/jre25-pojav.zip")
+                .url("https://github.com/MojoLauncher/android-openjdk-build-multiarch/releases/download/rolling/jre$major-pojav.zip")
                 .header("User-Agent", UA)
                 .header("Accept", "application/octet-stream")
                 .get().build()
             http.newCall(req).execute().use { resp ->
-                check(resp.isSuccessful) { "Pojav JRE25 download HTTP ${resp.code}" }
-                val body = resp.body ?: error("Empty body from the JRE25 GitHub release")
+                check(resp.isSuccessful) { "Pojav JRE$major download HTTP ${resp.code}" }
+                val body = resp.body ?: error("Empty body from the JRE$major GitHub release")
                 val total = body.contentLength().takeIf { it > 0 } ?: -1L
                 BufferedInputStream(body.byteStream(), 64 * 1024).use { input ->
                     FileOutputStream(zipFile).use { out ->
@@ -455,9 +479,14 @@ class PojavRuntimeInstaller(
                     }
                 }
             }
-            val count = extractJre25Zip(zipFile, jre25Dir)
-            check(isJre25Installed()) {
-                "jre25-pojav.zip did not contain libjvm.so for this device ABI (${archForDevice()})."
+            val count = extractJre25Zip(zipFile, File(runtimeRoot, "jre$major"))
+            val installedOk = when (major) {
+                21 -> isJre21Installed()
+                25 -> isJre25Installed()
+                else -> false
+            }
+            check(installedOk) {
+                "jre$major-pojav.zip did not contain libjvm.so for this device ABI (${archForDevice()})."
             }
             count
         } finally {
